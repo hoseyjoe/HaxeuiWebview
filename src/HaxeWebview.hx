@@ -87,10 +87,13 @@ class HaxeWebview extends Box {
      */
     public var onLinkClicked:String->Void = null;
 
-    // Capture phase, so the page cannot stop it; covers middle-click (auxclick) too
+    // Capture phase, so the page cannot stop it; covers middle-click (auxclick) too.
+    // Every kind of link: <a>, image-map <area>, and SVG <a> (whose href is an object, or xlink:href).
     static inline var LINK_HOOK = "(function(){window.__haxeLinkHook=true;function h(e){var t=e.target;"
-        + "var a=t&&t.closest?t.closest('a[href]'):null;if(!a)return;e.preventDefault();e.stopPropagation();"
-        + "if(window.__haxeOpenLink)window.__haxeOpenLink(String(a.href));}"
+        + "var a=t&&t.closest?t.closest('a,area'):null;if(!a)return;var u=a.href;"
+        + "if(u&&typeof u==='object')u=u.baseVal;if(!u)u=a.getAttribute('href')||a.getAttribute('xlink:href');"
+        + "if(!u)return;e.preventDefault();e.stopPropagation();"
+        + "if(window.__haxeOpenLink)window.__haxeOpenLink(String(u));}"
         + "document.addEventListener('click',h,true);document.addEventListener('auxclick',h,true);})();";
 
     #if js
