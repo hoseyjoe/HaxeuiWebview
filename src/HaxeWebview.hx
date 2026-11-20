@@ -56,6 +56,19 @@ class HaxeWebview extends Box {
     
     @:isVar public var url(get, set):String;
 
+    /**
+     * HTML shown directly, instead of a page loaded from `url`. Setting `html` replaces
+     * whatever `url` was showing and the other way round; the last one set wins. Either may
+     * be set before the native webview exists.
+     */
+    @:isVar public var html(get, set):String;
+
+    /**
+     * html5 only: the iframe's `sandbox` attribute (e.g. "allow-popups"). Without it a
+     * `srcdoc` frame shares the page's origin. Ignored on the native targets.
+     */
+    @:isVar public var sandbox(get, set):String;
+
     #if js
         private var _iframe:IFrameElement = null;   
     #end
@@ -166,14 +179,48 @@ class HaxeWebview extends Box {
     }
     private function set_url(value:String):String {
         #if js
-            _iframe.src = value;
+            if (value != null) {
+                // srcdoc wins over src, so it has to go before a URL can show
+                _iframe.removeAttribute("srcdoc");
+                _iframe.src = value;
+            }
         #else
-            if (webview != null) {
+            if (webview != null && value != null) {
                 try webview.navigate(value) catch (e:Dynamic) {};
             }
         #end
+        if (value != null) @:bypassAccessor html = null;
         url=value;
         return url;
+    }
+
+    private function get_html():String {
+        return html;
+    }
+    private function set_html(value:String):String {
+        #if js
+            if (value != null) _iframe.srcdoc = value;
+        #else
+            if (webview != null && value != null) {
+                try webview.setHTML(value) catch (e:Dynamic) {};
+            }
+        #end
+        if (value != null) @:bypassAccessor url = null;
+        html = value;
+        return html;
+    }
+
+    private function get_sandbox():String {
+        return sandbox;
+    }
+    private function set_sandbox(value:String):String {
+        #if js
+            if (value == null) _iframe.removeAttribute("sandbox") else _iframe.setAttribute("sandbox", value);
+            // The attribute only applies to documents loaded after it is set
+            if (html != null) _iframe.srcdoc = html;
+        #end
+        sandbox = value;
+        return sandbox;
     }
 
     #if (cpp || hl)
@@ -220,8 +267,12 @@ class HaxeWebview extends Box {
                 return;
             }
             if (!host.attach(webview)) trace("HaxeWebview: failed to embed webview into the host window");
-            trace(url);
-            try webview.navigate(url) catch (e:Dynamic) {};
+            // Show whichever of html / url was set before the webview existed
+            if (html != null) {
+                try webview.setHTML(html) catch (e:Dynamic) {};
+            } else if (url != null) {
+                try webview.navigate(url) catch (e:Dynamic) {};
+            }
             // Initial position (absolute in window coords)
 
             // Register JS notification handler after webview is created
