@@ -69,6 +69,30 @@ class HaxeWebview extends Box {
      */
     @:isVar public var sandbox(get, set):String;
 
+    // The next four are read when the native webview is created, so set them before the
+    // component is shown. They do nothing on html5.
+
+    /** Whether the page gets developer tools (right-click, Inspect). */
+    public var devTools:Bool = true;
+
+    /** Whether pages get the `notifyHost(message)` function. */
+    public var notifyHost:Bool = true;
+
+    /** JavaScript run at the start of every page this webview shows. */
+    public var initScript:String = null;
+
+    /**
+     * When set, a click on a link is handed here with the link's address instead of being
+     * followed, so the page never navigates away (e.g. to open it in the default browser).
+     */
+    public var onLinkClicked:String->Void = null;
+
+    // Capture phase, so the page cannot stop it; covers middle-click (auxclick) too
+    static inline var LINK_HOOK = "(function(){window.__haxeLinkHook=true;function h(e){var t=e.target;"
+        + "var a=t&&t.closest?t.closest('a[href]'):null;if(!a)return;e.preventDefault();e.stopPropagation();"
+        + "if(window.__haxeOpenLink)window.__haxeOpenLink(String(a.href));}"
+        + "document.addEventListener('click',h,true);document.addEventListener('auxclick',h,true);})();";
+
     #if js
         private var _iframe:IFrameElement = null;   
     #end
@@ -261,12 +285,22 @@ class HaxeWebview extends Box {
 
         private function createEmbeddedWebView():Void {
             #if (cpp || hl)
-            webview = new WebView(true, host.findParentWindow());
+            webview = new WebView(devTools, host.findParentWindow());
             if (webview.handle == null) {
                 webview = null;
                 return;
             }
             if (!host.attach(webview)) trace("HaxeWebview: failed to embed webview into the host window");
+            // Before the first page, so they apply to it as well
+            if (onLinkClicked != null) {
+                webview.bind("__haxeOpenLink", (seq, req, _) -> {
+                    var address = haxe.Json.parse(req)[0];
+                    if (onLinkClicked != null && address != null) onLinkClicked(Std.string(address));
+                    webview.resolve(seq, 0, '""');
+                }, null);
+                webview.init(LINK_HOOK);
+            }
+            if (initScript != null) webview.init(initScript);
             // Show whichever of html / url was set before the webview existed
             if (html != null) {
                 try webview.setHTML(html) catch (e:Dynamic) {};
@@ -276,7 +310,7 @@ class HaxeWebview extends Box {
             // Initial position (absolute in window coords)
 
             // Register JS notification handler after webview is created
-            registerJsNotification("notifyHost", (msg:String) -> {
+            if (notifyHost) registerJsNotification("notifyHost", (msg:String) -> {
                 trace("Message from JS: " + msg);
                 // Handle the notification here or dispatch a HaxeUI event
                 // e.g., dispatch(new haxe.ui.events.UIEvent("webviewMessage", msg));
