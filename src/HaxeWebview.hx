@@ -32,6 +32,7 @@ import haxe.ui.events.Events;
 import haxe.ui.containers.Box;
 import haxe.ui.core.Component;
 import haxe.ui.core.Screen;
+import haxe.ui.Toolkit;
 
 class HaxeWebview extends Box {
     #if (cpp || hl)
@@ -253,10 +254,20 @@ class HaxeWebview extends Box {
     #if (cpp || hl)
         private override function validateComponentLayout():Bool {
             var b = super.validateComponentLayout();
-            if (width > 0 && height > 0) {    
-                setWebViewRect(Math.floor(screenLeft), Math.floor(screenTop), Math.floor(this.width), Math.floor(this.height));
+            if (width > 0 && height > 0) {
+                setWebViewRect(Math.floor(screenLeft), Math.floor(screenTop), pixelWidth(this), pixelHeight(this));
             }
             return b;
+        }
+
+        // The native view is placed in window pixels. screenLeft / screenTop already are (haxeui-core
+        // multiplies by Toolkit.scale), but width / height are layout units and must be scaled here.
+        private static inline function pixelWidth(c:Component):Int {
+            return Math.ceil(c.width * Toolkit.scaleX);
+        }
+
+        private static inline function pixelHeight(c:Component):Int {
+            return Math.ceil(c.height * Toolkit.scaleY);
         }
 
         #if hl
@@ -310,8 +321,6 @@ class HaxeWebview extends Box {
             } else if (url != null) {
                 try webview.navigate(url) catch (e:Dynamic) {};
             }
-            // Initial position (absolute in window coords)
-
             // Register JS notification handler after webview is created
             if (notifyHost) registerJsNotification("notifyHost", (msg:String) -> {
                 trace("Message from JS: " + msg);
@@ -319,7 +328,8 @@ class HaxeWebview extends Box {
                 // e.g., dispatch(new haxe.ui.events.UIEvent("webviewMessage", msg));
             });
 
-            setWebViewRect(Math.floor(screenLeft), Math.floor(screenTop), Math.floor(this.width), Math.floor(this.height));
+            // Initial position (absolute in window pixels)
+            setWebViewRect(Math.floor(screenLeft), Math.floor(screenTop), pixelWidth(this), pixelHeight(this));
             #end
         }
 
@@ -353,7 +363,7 @@ class HaxeWebview extends Box {
         private function onResize(_):Void {
             if (webview == null) return;
 
-            setWebViewRect(Math.floor(screenLeft), Math.floor(screenTop), Math.floor(this.width), Math.floor(this.height));
+            setWebViewRect(Math.floor(screenLeft), Math.floor(screenTop), pixelWidth(this), pixelHeight(this));
         }
 
         private function onFrame(_):Void {
@@ -365,14 +375,15 @@ class HaxeWebview extends Box {
             #end
             #if hl
             // Parents can move us without relayouting this component, so track the rect every frame
-            var x = Math.floor(screenLeft), y = Math.floor(screenTop), w = Math.floor(this.width), h = Math.floor(this.height);
+            var x = Math.floor(screenLeft), y = Math.floor(screenTop), w = pixelWidth(this), h = pixelHeight(this);
             var rectKey = '$x,$y,$w,$h';
             if (rectKey != lastRectKey && w > 0 && h > 0) {
                 lastRectKey = rectKey;
                 setWebViewRect(x, y, w, h);
                 if (snapshot != null) {
-                    snapshot.width = w;
-                    snapshot.height = h;
+                    // In layout units: the snapshot sits inside this (scaled) component
+                    snapshot.width = this.width;
+                    snapshot.height = this.height;
                 }
             }
             #end
@@ -386,8 +397,9 @@ class HaxeWebview extends Box {
         private function updateClipHoles():Void {
             var left = Math.floor(screenLeft);
             var top = Math.floor(screenTop);
-            var w = Math.floor(this.width);
-            var h = Math.floor(this.height);
+            // All in window pixels, like the native view's region
+            var w = pixelWidth(this);
+            var h = pixelHeight(this);
             var holes:Array<ClipRect> = [];
 
             var ownRoot = rootComponent;
@@ -431,10 +443,11 @@ class HaxeWebview extends Box {
         private function takeSnapshot(w:Int, h:Int):Void {
             var bytes = host.capture(w, h);
             if (bytes == null) return;
+            // Captured in window pixels, shown in layout units inside this (scaled) component
             var pixels = new hxd.Pixels(w, h, bytes, hxd.PixelFormat.BGRA);
             snapshot = new h2d.Bitmap(h2d.Tile.fromTexture(h3d.mat.Texture.fromPixels(pixels)));
-            snapshot.width = w;
-            snapshot.height = h;
+            snapshot.width = this.width;
+            snapshot.height = this.height;
             // Above our style background, below any child components
             @:privateAccess _container.addChild(snapshot);
         }
@@ -458,8 +471,8 @@ class HaxeWebview extends Box {
             // Intersect with this webview, in webview-local coordinates
             var x1 = Std.int(Math.max(Math.floor(c.screenLeft) - left, 0));
             var y1 = Std.int(Math.max(Math.floor(c.screenTop) - top, 0));
-            var x2 = Std.int(Math.min(Math.ceil(c.screenLeft + c.width) - left, w));
-            var y2 = Std.int(Math.min(Math.ceil(c.screenTop + c.height) - top, h));
+            var x2 = Std.int(Math.min(Math.ceil(c.screenLeft + c.width * Toolkit.scaleX) - left, w));
+            var y2 = Std.int(Math.min(Math.ceil(c.screenTop + c.height * Toolkit.scaleY) - top, h));
             if (x2 <= x1 || y2 <= y1) return;
             holes.push({x: x1, y: y1, w: x2 - x1, h: y2 - y1});
         }
