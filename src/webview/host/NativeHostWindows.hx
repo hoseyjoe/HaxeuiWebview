@@ -139,6 +139,11 @@ class NativeHostWindows implements INativeHost
         var pixels = haxe.io.Bytes.alloc(w * h * 4);
         return HostExterns.host_capture(widget, w, h, pixels.getData().bytes) ? pixels : null;
     }
+
+    public function reclaimFocus():Bool
+    {
+        return widget != null && HostExterns.host_reclaim_focus(widget);
+    }
 }
 
 @:hlNative("webview")
@@ -151,5 +156,7 @@ private extern class HostExterns
     public static function host_set_clip_holes(widget:WindowPtr, width:Int, height:Int, rects:hl.Bytes, count:Int):Void;
     // out: w*h top-down BGRA pixels
     public static function host_capture(widget:WindowPtr, w:Int, h:Int, out:hl.Bytes):Bool;
+    // Gives keyboard focus back to the host window if the webview has it; true when it moved
+    public static function host_reclaim_focus(widget:WindowPtr):Bool;
 }
 #end

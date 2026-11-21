@@ -71,7 +71,17 @@ HL_PRIM void* HL_NAME(webview_create)(int debug, void* window)
     // WebView2 needs an STA thread before embedding into an existing window
     CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
     g_is_destroyed = false;
-    return webview_create(debug, window);
+    webview_t w = webview_create(debug, window);
+    // Embedded in a window it already has, webview.h hands back a webview even when WebView2
+    // failed to start (it ignores embed()'s result), and the first bind or navigate then
+    // dereferences its missing ICoreWebView2. No controller means it never started.
+    if (w && !webview_get_native_handle(w, WEBVIEW_NATIVE_HANDLE_KIND_BROWSER_CONTROLLER))
+    {
+        fprintf(stderr, "webview: WebView2 did not start\n");
+        webview_destroy(w);
+        return NULL;
+    }
+    return w;
 }
 DEFINE_PRIM(_WEBVIEW, webview_create, _I32 _WEBVIEW);
 
@@ -320,6 +330,23 @@ HL_PRIM void HL_NAME(host_set_visible)(void* widget, bool visible)
     if (visible) UpdateWindow(hwnd);
 }
 DEFINE_PRIM(_VOID, host_set_visible, _WEBVIEW _BOOL);
+
+// A click in the webview gives its child window Windows' keyboard focus, and a later click on
+// the host window does not take it back (SDL never calls SetFocus), so keys kept going to the
+// webview. Call on a press anywhere outside it: hands focus back to the host window, if the
+// webview has it. GetFocus can see WebView2's own windows (another process), since a child
+// window's input queue is attached to its parent's. True when focus moved.
+HL_PRIM bool HL_NAME(host_reclaim_focus)(void* widget)
+{
+    HWND hwnd = (HWND)widget;
+    if (!hwnd) return false;
+    HWND parent = GetParent(hwnd);
+    HWND focus = GetFocus();
+    if (!parent || !focus || (focus != hwnd && !IsChild(hwnd, focus))) return false;
+    SetFocus(parent);
+    return true;
+}
+DEFINE_PRIM(_BOOL, host_reclaim_focus, _WEBVIEW);
 
 // rects holds `count` x,y,w,h int32 quads in widget-local pixels
 HL_PRIM void HL_NAME(host_set_clip_holes)(void* widget, int width, int height, vbyte* rects, int count)

@@ -53,6 +53,8 @@ class HaxeWebview extends Box {
         private var lastRectKey:String = "";
         // Still of the webview, drawn under HaxeUI while holes are cut so popups look like they sit on top of it
         private var snapshot:h2d.Bitmap;
+        // Kept so the same closure can be removed again
+        private var windowEvent:hxd.Event->Void;
     #end
     
     @:isVar public var url(get, set):String;
@@ -274,15 +276,44 @@ class HaxeWebview extends Box {
         private override function onReady():Void {
             super.onReady();
             if (host == null || webview != null) return;
+            startWebView(0);
+        }
+
+        /** Tries after a WebView2 that did not start; it heals once the cause has passed. */
+        // A killed run's browser process was seen to hold on for about 6 seconds
+        static inline var START_ATTEMPTS = 20;
+        static inline var START_RETRY_MS = 1000;
+        private var startTimer:haxe.Timer;
+
+        /**
+         * WebView2 can fail to start for a while, e.g. just after this app closed, while the
+         * previous run's browser process still holds the shared data folder. The page shows
+         * once a later attempt succeeds; what html / url were set meanwhile is kept.
+         */
+        private function startWebView(attempt:Int):Void {
+            startTimer = null;
             createEmbeddedWebView();
+            if (webview == null) {
+                if (attempt + 1 < START_ATTEMPTS) startTimer = haxe.Timer.delay(() -> startWebView(attempt + 1), START_RETRY_MS);
+                else trace("HaxeWebview: WebView2 did not start after " + START_ATTEMPTS + " attempts");
+                return;
+            }
             // Heaps ticks MainLoop once per frame (there's no ENTER_FRAME / stage RESIZE)
-            if (webview != null) frameEvent = haxe.MainLoop.add(() -> onFrame(null));
+            frameEvent = haxe.MainLoop.add(() -> onFrame(null));
+            // A press reaching the Heaps window is outside the webview (or in a hole cut for a
+            // popup): take keyboard focus back from it, or the field just clicked gets no keys
+            windowEvent = function(e:hxd.Event) if (e.kind == EPush && host != null) host.reclaimFocus();
+            hxd.Window.getInstance().addEventTarget(windowEvent);
         }
 
         private override function onDestroy():Void {
             super.onDestroy();
+            if (startTimer != null) startTimer.stop();
+            startTimer = null;
             if (frameEvent != null) frameEvent.stop();
             frameEvent = null;
+            if (windowEvent != null) hxd.Window.getInstance().removeEventTarget(windowEvent);
+            windowEvent = null;
             dropSnapshot();
             if (webview != null) webview.destroy();
             webview = null;

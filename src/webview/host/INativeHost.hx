@@ -48,6 +48,14 @@ interface INativeHost
      * Taken before cutting holes so HaxeUI can draw the webview under its popups.
      */
     function capture(w:Int, h:Int):Null<haxe.io.Bytes>;
+
+    /**
+     * Gives keyboard focus back to the host window if the webview has it. A click in the
+     * webview hands its native view the OS focus, and a click on the host window afterwards
+     * does not take it back, so keys typed into HaxeUI fields would go to the page instead.
+     * True when focus moved.
+     */
+    function reclaimFocus():Bool;
     #end
 }
 #end
