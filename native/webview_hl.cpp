@@ -21,8 +21,11 @@
 #include <hl.h>
 #include <webview.h>
 
+#include <dwmapi.h>
+
 #pragma comment(lib, "gdi32.lib")
 #pragma comment(lib, "user32.lib")
+#pragma comment(lib, "dwmapi.lib")
 
 #define _WEBVIEW _ABSTRACT(webview)
 
@@ -313,6 +316,49 @@ HL_PRIM void* HL_NAME(host_find_parent_window)()
     return GetForegroundWindow();
 }
 DEFINE_PRIM(_WEBVIEW, host_find_parent_window, _NO_ARG);
+
+// Older SDKs lack the Windows 11 attributes
+#ifndef DWMWA_USE_IMMERSIVE_DARK_MODE
+#define DWMWA_USE_IMMERSIVE_DARK_MODE 20
+#endif
+#ifndef DWMWA_CAPTION_COLOR
+#define DWMWA_CAPTION_COLOR 35
+#endif
+#ifndef DWMWA_TEXT_COLOR
+#define DWMWA_TEXT_COLOR 36
+#endif
+
+// 0xRRGGBB as a COLORREF (0x00BBGGRR); -1 is the system's own colour
+static COLORREF to_colorref(int rgb)
+{
+    if (rgb < 0) return 0xFFFFFFFF; // DWMWA_COLOR_DEFAULT
+    return RGB((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF);
+}
+
+// Colours the title bar of every visible, unowned top-level window of this process (never
+// another's, so no foreground-window fallback here). `dark` picks the dark system frame (Windows
+// 10 20H1 and later); caption and text, 0xRRGGBB or -1, take Windows 11 (22000) and are ignored
+// before it. Returns how many windows were found: 0 while the window is not yet shown.
+HL_PRIM int HL_NAME(host_set_title_bar)(int caption, int text, bool dark)
+{
+    DWORD pid = GetCurrentProcessId();
+    BOOL useDark = dark ? TRUE : FALSE;
+    COLORREF cap = to_colorref(caption), txt = to_colorref(text);
+    int found = 0;
+    for (HWND h = GetTopWindow(NULL); h != NULL; h = GetWindow(h, GW_HWNDNEXT))
+    {
+        if (GetParent(h) != NULL || GetWindow(h, GW_OWNER) != NULL || !IsWindowVisible(h)) continue;
+        DWORD p = 0;
+        GetWindowThreadProcessId(h, &p);
+        if (p != pid) continue;
+        DwmSetWindowAttribute(h, DWMWA_USE_IMMERSIVE_DARK_MODE, &useDark, sizeof(useDark));
+        DwmSetWindowAttribute(h, DWMWA_CAPTION_COLOR, &cap, sizeof(cap));
+        DwmSetWindowAttribute(h, DWMWA_TEXT_COLOR, &txt, sizeof(txt));
+        found++;
+    }
+    return found;
+}
+DEFINE_PRIM(_I32, host_set_title_bar, _I32 _I32 _BOOL);
 
 HL_PRIM void HL_NAME(host_set_rect)(void* widget, int x, int y, int w, int h)
 {
