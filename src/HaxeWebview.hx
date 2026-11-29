@@ -47,6 +47,9 @@ class HaxeWebview extends Box {
         // Per-OS glue (Win32 / Cocoa / GTK) for parenting and positioning the native view
         private var host:INativeHost;
         private var lastClipKey:String = "";
+        // False after hideWebView: moving the native view would show it again (on Windows,
+        // SetWindowPos with SWP_SHOWWINDOW), so its rect is only applied once it is shown
+        private var webViewShown:Bool = true;
     #end
     #if hl
         private var frameEvent:haxe.MainLoop.MainEvent;
@@ -359,6 +362,8 @@ class HaxeWebview extends Box {
                 // e.g., dispatch(new haxe.ui.events.UIEvent("webviewMessage", msg));
             });
 
+            // Hidden before it existed: it stays hidden, and is placed when shown
+            if (!webViewShown) host.setVisible(false);
             // Initial position (absolute in window pixels)
             setWebViewRect(Math.floor(screenLeft), Math.floor(screenTop), pixelWidth(this), pixelHeight(this));
             #end
@@ -366,7 +371,7 @@ class HaxeWebview extends Box {
 
         public function setWebViewRect(x:Int, y:Int, w:Int, h:Int):Void {
             #if (cpp || hl)
-            if (webview == null) return;
+            if (webview == null || !webViewShown) return;
             host.setRect(x, y, w, h);
             #end
         }
@@ -376,6 +381,7 @@ class HaxeWebview extends Box {
          */
         public function hideWebView():Void {
             #if (cpp || hl)
+            webViewShown = false;
             if (webview == null) return;
             host.setVisible(false);
             #end
@@ -386,8 +392,12 @@ class HaxeWebview extends Box {
          */
         public function showWebView():Void {
             #if (cpp || hl)
+            if (webViewShown) return;
+            webViewShown = true;
             if (webview == null) return;
             host.setVisible(true);
+            // Wherever the component moved to while hidden
+            setWebViewRect(Math.floor(screenLeft), Math.floor(screenTop), pixelWidth(this), pixelHeight(this));
             #end
         }
 
