@@ -394,6 +394,145 @@ HL_PRIM bool HL_NAME(host_reclaim_focus)(void* widget)
 }
 DEFINE_PRIM(_BOOL, host_reclaim_focus, _WEBVIEW);
 
+// Sets every permission request to DENY. webview.h's own handler allows clipboard reads, and
+// WebView2 runs handlers in the order they were added, the last put_State winning: this one is
+// added after webview.h's, so it has the last word. Written like webview.h's COM handlers.
+class deny_permissions_handler : public ICoreWebView2PermissionRequestedEventHandler
+{
+public:
+    ULONG STDMETHODCALLTYPE AddRef() { return ++m_ref_count; }
+    ULONG STDMETHODCALLTYPE Release()
+    {
+        if (m_ref_count > 1) return --m_ref_count;
+        delete this;
+        return 0;
+    }
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, LPVOID* ppv)
+    {
+        if (!ppv) return E_POINTER;
+        if (IsEqualIID(riid, IID_IUnknown) || IsEqualIID(riid, __uuidof(ICoreWebView2PermissionRequestedEventHandler)))
+        {
+            *ppv = static_cast<ICoreWebView2PermissionRequestedEventHandler*>(this);
+            AddRef();
+            return S_OK;
+        }
+        *ppv = nullptr;
+        return E_NOINTERFACE;
+    }
+    HRESULT STDMETHODCALLTYPE Invoke(ICoreWebView2*, ICoreWebView2PermissionRequestedEventArgs* args)
+    {
+        args->put_State(COREWEBVIEW2_PERMISSION_STATE_DENY);
+        return S_OK;
+    }
+
+private:
+    ULONG m_ref_count = 1;
+};
+
+// A grant WebView2 saved in the profile (webview.h's handler saves its clipboard ALLOW there)
+// is applied without raising PermissionRequested, so the handler above never sees it. This
+// turns every saved grant into DENY, once the profile has listed them.
+class deny_saved_permissions_handler : public ICoreWebView2GetNonDefaultPermissionSettingsCompletedHandler
+{
+public:
+    explicit deny_saved_permissions_handler(ICoreWebView2Profile4* profile) : m_profile(profile) { m_profile->AddRef(); }
+    ULONG STDMETHODCALLTYPE AddRef() { return ++m_ref_count; }
+    ULONG STDMETHODCALLTYPE Release()
+    {
+        if (m_ref_count > 1) return --m_ref_count;
+        delete this;
+        return 0;
+    }
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, LPVOID* ppv)
+    {
+        if (!ppv) return E_POINTER;
+        if (IsEqualIID(riid, IID_IUnknown) || IsEqualIID(riid, __uuidof(ICoreWebView2GetNonDefaultPermissionSettingsCompletedHandler)))
+        {
+            *ppv = static_cast<ICoreWebView2GetNonDefaultPermissionSettingsCompletedHandler*>(this);
+            AddRef();
+            return S_OK;
+        }
+        *ppv = nullptr;
+        return E_NOINTERFACE;
+    }
+    HRESULT STDMETHODCALLTYPE Invoke(HRESULT result, ICoreWebView2PermissionSettingCollectionView* settings)
+    {
+        UINT count = 0;
+        if (SUCCEEDED(result) && settings && SUCCEEDED(settings->get_Count(&count)))
+        {
+            for (UINT i = 0; i < count; i++)
+            {
+                ICoreWebView2PermissionSetting* setting = nullptr;
+                if (FAILED(settings->GetValueAtIndex(i, &setting)) || !setting) continue;
+                COREWEBVIEW2_PERMISSION_KIND kind;
+                COREWEBVIEW2_PERMISSION_STATE state;
+                LPWSTR origin = nullptr;
+                if (SUCCEEDED(setting->get_PermissionKind(&kind)) && SUCCEEDED(setting->get_PermissionState(&state))
+                    && state != COREWEBVIEW2_PERMISSION_STATE_DENY && SUCCEEDED(setting->get_PermissionOrigin(&origin)))
+                    m_profile->SetPermissionState(kind, origin, COREWEBVIEW2_PERMISSION_STATE_DENY, nullptr);
+                if (origin) CoTaskMemFree(origin);
+                setting->Release();
+            }
+        }
+        m_profile->Release();
+        m_profile = nullptr;
+        return S_OK;
+    }
+
+private:
+    ICoreWebView2Profile4* m_profile;
+    ULONG m_ref_count = 1;
+};
+
+// Denies every permission request the page makes (clipboard, camera, location, ...).
+// False when no ICoreWebView2 could be reached.
+HL_PRIM bool HL_NAME(hx_webview_deny_permissions)(void* w)
+{
+    if (!w) return false;
+    auto controller = (ICoreWebView2Controller*)webview_get_native_handle((webview_t)w, WEBVIEW_NATIVE_HANDLE_KIND_BROWSER_CONTROLLER);
+    if (!controller) return false;
+    ICoreWebView2* core = nullptr;
+    if (FAILED(controller->get_CoreWebView2(&core)) || !core) return false;
+    auto handler = new deny_permissions_handler();
+    EventRegistrationToken token;
+    HRESULT hr = core->add_PermissionRequested(handler, &token);
+    handler->Release();
+    // Best effort: a WebView2 runtime without the profile API only misses the saved grants
+    ICoreWebView2_13* core13 = nullptr;
+    if (SUCCEEDED(core->QueryInterface(__uuidof(ICoreWebView2_13), (void**)&core13)) && core13)
+    {
+        ICoreWebView2Profile* profile = nullptr;
+        ICoreWebView2Profile4* profile4 = nullptr;
+        if (SUCCEEDED(core13->get_Profile(&profile)) && profile
+            && SUCCEEDED(profile->QueryInterface(__uuidof(ICoreWebView2Profile4), (void**)&profile4)) && profile4)
+        {
+            auto saved = new deny_saved_permissions_handler(profile4);
+            profile4->GetNonDefaultPermissionSettings(saved);
+            saved->Release();
+            profile4->Release();
+        }
+        if (profile) profile->Release();
+        core13->Release();
+    }
+    core->Release();
+    return SUCCEEDED(hr);
+}
+DEFINE_PRIM(_BOOL, hx_webview_deny_permissions, _WEBVIEW);
+
+// Gives keyboard focus to the page, as a click in it would: the controller's MoveFocus, since
+// SetFocus on the child window alone leaves document.hasFocus() false
+HL_PRIM bool HL_NAME(host_focus)(void* widget, void* w)
+{
+    HWND hwnd = (HWND)widget;
+    if (!hwnd || !w) return false;
+    HWND top = GetAncestor(hwnd, GA_ROOT);
+    if (top) SetForegroundWindow(top);
+    auto controller = (ICoreWebView2Controller*)webview_get_native_handle((webview_t)w, WEBVIEW_NATIVE_HANDLE_KIND_BROWSER_CONTROLLER);
+    if (!controller) return false;
+    return SUCCEEDED(controller->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC));
+}
+DEFINE_PRIM(_BOOL, host_focus, _WEBVIEW _WEBVIEW);
+
 // rects holds `count` x,y,w,h int32 quads in widget-local pixels
 HL_PRIM void HL_NAME(host_set_clip_holes)(void* widget, int width, int height, vbyte* rects, int count)
 {

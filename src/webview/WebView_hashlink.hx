@@ -190,6 +190,16 @@ class WebView
     }
 
     /**
+     * Makes the webview deny every permission request a page makes (clipboard, camera,
+     * location, ...), whatever webview.h's own handler allows. False when WebView2 could not
+     * be reached.
+     */
+    public function denyPermissions():Bool
+    {
+        return handle != null && Externs.hx_webview_deny_permissions(handle);
+    }
+
+    /**
      * Returns the native handle of choice
      * 
      * @since 0.11
@@ -506,6 +516,9 @@ private extern class Externs
     // Returns a native handle of choice.
     // @since 0.11
     public static function hx_get_native_handle(w:WindowPtr, kind:WebViewNativeHandleKind):WindowPtr;
+
+    // Can be found in native/webview_hl.cpp
+    public static function hx_webview_deny_permissions(w:WindowPtr):Bool;
 
     public static function webview_set_title(w:WindowPtr, title:hl.Bytes):Void;
 

@@ -81,6 +81,10 @@ class HaxeWebview extends Box {
     /** Whether the page gets developer tools (right-click, Inspect). */
     public var devTools:Bool = true;
 
+    /** Whether every permission request a page makes (clipboard read, camera, location, ...)
+        is denied. On Windows with HashLink; webview.h's own handler allows clipboard reads. */
+    public var denyPermissions:Bool = true;
+
     /** Whether pages get the `notifyHost(message)` function. */
     public var notifyHost:Bool = true;
 
@@ -339,6 +343,10 @@ class HaxeWebview extends Box {
                 return;
             }
             if (!host.attach(webview)) trace("HaxeWebview: failed to embed webview into the host window");
+            #if hl
+            // After webview.h's own handler, which allows clipboard reads, and before the first page
+            if (denyPermissions && !webview.denyPermissions()) trace("HaxeWebview: could not deny page permissions");
+            #end
             // Before the first page, so they apply to it as well
             if (onLinkClicked != null) {
                 webview.bind("__haxeOpenLink", (seq, req, _) -> {
@@ -366,6 +374,17 @@ class HaxeWebview extends Box {
             if (!webViewShown) host.setVisible(false);
             // Initial position (absolute in window pixels)
             setWebViewRect(Math.floor(screenLeft), Math.floor(screenTop), pixelWidth(this), pixelHeight(this));
+            #end
+        }
+
+        /**
+         * Gives keyboard focus to the embedded native webview, as a click in it would.
+         */
+        public function focusWebView():Bool {
+            #if hl
+            return host != null && webview != null && host.focus();
+            #else
+            return false;
             #end
         }
 

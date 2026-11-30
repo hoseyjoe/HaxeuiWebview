@@ -56,6 +56,9 @@ interface INativeHost
      * True when focus moved.
      */
     function reclaimFocus():Bool;
+
+    /** Gives keyboard focus to the webview, as a click in it would. True when it was set. */
+    function focus():Bool;
     #end
 }
 #end
