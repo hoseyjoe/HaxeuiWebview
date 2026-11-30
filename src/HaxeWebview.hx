@@ -75,7 +75,8 @@ class HaxeWebview extends Box {
      */
     @:isVar public var sandbox(get, set):String;
 
-    // The next four are read when the native webview is created, so set them before the
+    // devTools, denyPermissions, userDataFolder, the navigation guard callbacks, notifyHost
+    // and initScript are read when the native webview is created, so set them before the
     // component is shown. They do nothing on html5.
 
     /** Whether the page gets developer tools (right-click, Inspect). */
@@ -84,6 +85,13 @@ class HaxeWebview extends Box {
     /** Whether every permission request a page makes (clipboard read, camera, location, ...)
         is denied. On Windows with HashLink; webview.h's own handler allows clipboard reads. */
     public var denyPermissions:Bool = true;
+
+    /** HashLink on Windows: the WebView2 profile folder (cookies, saved grants, cache) to use
+        instead of the default one, which every HashLink app shares (%APPDATA%\hl.exe). Set in
+        WEBVIEW2_USER_DATA_FOLDER only while the native webview is made, then put back, so
+        processes this one starts later do not inherit it. If it cannot be set, no webview is
+        made and `guardFailed` is true. */
+    public var userDataFolder:String = null;
 
     /**
      * Navigation guard, on Windows with HashLink. When any of the four is set, the webview
@@ -102,9 +110,11 @@ class HaxeWebview extends Box {
     public var onNewWindow:(uri:String, userInitiated:Bool)->Void = null;
     public var onDownload:(uri:String, fileName:String)->Void = null;
 
-    /** The navigation guard was asked for and could not be fully installed (WebView2 too old,
-        or `forceGuardFailure`). The webview then loads nothing, not even `url`: it is of no
-        use, and the host should drop it. Known once the native webview exists. */
+    /** What the host asked for to keep the page in check could not be set up: the navigation
+        guard could not be fully installed (WebView2 too old, or `forceGuardFailure`), the page's
+        permissions could not be denied (`denyPermissions`), or `userDataFolder` could not be
+        set. The webview then loads nothing, not even `url`: it is of no use, and the host
+        should drop it. Known once the first attempt to make the native webview has run. */
     public var guardFailed(default, null):Bool = false;
 
     /** For tests: the guard reports failure whatever WebView2 says. */
@@ -316,6 +326,7 @@ class HaxeWebview extends Box {
         static inline var START_ATTEMPTS = 20;
         static inline var START_RETRY_MS = 1000;
         private var startTimer:haxe.Timer;
+        static inline var USER_DATA_FOLDER = "WEBVIEW2_USER_DATA_FOLDER";
 
         /**
          * WebView2 can fail to start for a while, e.g. just after this app closed, while the
@@ -326,6 +337,7 @@ class HaxeWebview extends Box {
             startTimer = null;
             createEmbeddedWebView();
             if (webview == null) {
+                if (guardFailed) return; // the profile folder could not be set: no later attempt heals that
                 if (attempt + 1 < START_ATTEMPTS) startTimer = haxe.Timer.delay(() -> startWebView(attempt + 1), START_RETRY_MS);
                 else trace("HaxeWebview: WebView2 did not start after " + START_ATTEMPTS + " attempts");
                 return;
@@ -362,7 +374,23 @@ class HaxeWebview extends Box {
 
         private function createEmbeddedWebView():Void {
             #if (cpp || hl)
+            #if hl
+            // WebView2 reads the folder when the webview makes its environment, inside new WebView
+            var previousFolder:String = null;
+            if (userDataFolder != null) {
+                previousFolder = Sys.getEnv(USER_DATA_FOLDER);
+                try Sys.putEnv(USER_DATA_FOLDER, userDataFolder) catch (e:Dynamic) {
+                    // The default profile is not what was asked for: no webview at all
+                    trace("HaxeWebview: could not set the WebView2 profile folder");
+                    guardFailed = true;
+                    return;
+                }
+            }
+            #end
             webview = new WebView(devTools, host.findParentWindow());
+            #if hl
+            if (userDataFolder != null) try Sys.putEnv(USER_DATA_FOLDER, previousFolder) catch (e:Dynamic) {}
+            #end
             if (webview.handle == null) {
                 webview = null;
                 return;
@@ -370,7 +398,12 @@ class HaxeWebview extends Box {
             if (!host.attach(webview)) trace("HaxeWebview: failed to embed webview into the host window");
             #if hl
             // After webview.h's own handler, which allows clipboard reads, and before the first page
-            if (denyPermissions && !webview.denyPermissions()) trace("HaxeWebview: could not deny page permissions");
+            if (denyPermissions && !webview.denyPermissions()) {
+                // A page that may be granted what it asks for is not loaded at all
+                trace("HaxeWebview: could not deny page permissions");
+                guardFailed = true;
+                return;
+            }
             #end
             // Before the first page, so it is guarded as well. The callbacks are looked up when an
             // event comes, so one set later takes effect.

@@ -175,7 +175,8 @@ private extern class HostExterns
     public static function host_capture(widget:WindowPtr, w:Int, h:Int, out:hl.Bytes):Bool;
     // Gives keyboard focus back to the host window if the webview has it; true when it moved
     public static function host_reclaim_focus(widget:WindowPtr):Bool;
-    // Gives keyboard focus to the webview's child window
+    // Gives keyboard focus to the page, as a click in it would: brings the top-level window
+    // forward and calls the WebView2 controller's MoveFocus. False when there is no controller.
     public static function host_focus(widget:WindowPtr, webview:WindowPtr):Bool;
     // caption, text: 0xRRGGBB or -1; returns the windows coloured
     public static function host_set_title_bar(caption:Int, text:Int, dark:Bool):Int;
