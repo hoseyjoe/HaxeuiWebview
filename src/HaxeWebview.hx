@@ -102,6 +102,14 @@ class HaxeWebview extends Box {
     public var onNewWindow:(uri:String, userInitiated:Bool)->Void = null;
     public var onDownload:(uri:String, fileName:String)->Void = null;
 
+    /** The navigation guard was asked for and could not be fully installed (WebView2 too old,
+        or `forceGuardFailure`). The webview then loads nothing, not even `url`: it is of no
+        use, and the host should drop it. Known once the native webview exists. */
+    public var guardFailed(default, null):Bool = false;
+
+    /** For tests: the guard reports failure whatever WebView2 says. */
+    public var forceGuardFailure:Bool = false;
+
     /** Whether pages get the `notifyHost(message)` function. */
     public var notifyHost:Bool = true;
 
@@ -373,7 +381,12 @@ class HaxeWebview extends Box {
                     (uri, ok) -> if (onNavigationCompleted != null) onNavigationCompleted(uri, ok),
                     (uri, user) -> if (onNewWindow != null) onNewWindow(uri, user),
                     (uri, name) -> if (onDownload != null) onDownload(uri, name));
-                if (!guarded) trace("HaxeWebview: could not guard navigation");
+                if (!guarded || forceGuardFailure) {
+                    // A page that cannot be held to its guard is not loaded at all
+                    trace("HaxeWebview: could not guard navigation");
+                    guardFailed = true;
+                    return;
+                }
             }
             #end
             // Before the first page, so they apply to it as well

@@ -685,25 +685,22 @@ public:
 };
 
 // Hooks NavigationStarting, NavigationCompleted, NewWindowRequested and DownloadStarting to
-// the four closures. Once per webview. False when no ICoreWebView2 could be reached or a hook
-// could not be added.
+// the four closures. Once per webview. False when no ICoreWebView2 could be reached or any hook
+// (the download one included) could not be added.
 HL_PRIM bool HL_NAME(hx_webview_guard)(void* w, vclosure* on_starting, vclosure* on_completed, vclosure* on_new_window, vclosure* on_download)
 {
     if (!w || !on_starting || !on_completed || !on_new_window || !on_download) return false;
     if (g_guards.find(w) != g_guards.end()) return false;
     ICoreWebView2* core = core_webview(w);
     if (!core) return false;
-    ICoreWebView2_4* core4 = nullptr;
-    if (FAILED(core->QueryInterface(__uuidof(ICoreWebView2_4), (void**)&core4)) || !core4)
-    {
-        core->Release();
-        return false;
-    }
     Guard* g = new Guard{on_starting, on_completed, on_new_window, on_download};
     hl_add_root(&g->on_starting);
     hl_add_root(&g->on_completed);
     hl_add_root(&g->on_new_window);
     hl_add_root(&g->on_download);
+    // Kept even when a hook below fails: the handlers that did get added still call these
+    // closures, so they stay rooted until the webview is destroyed. The host sees false and
+    // must not show the page (a partly installed guard is no guard).
     g_guards[w] = g;
 
     EventRegistrationToken token;
@@ -711,15 +708,22 @@ HL_PRIM bool HL_NAME(hx_webview_guard)(void* w, vclosure* on_starting, vclosure*
     auto completed = new guard_completed_handler(g);
     auto new_window = new guard_new_window_handler(g);
     auto download = new guard_download_handler(g);
-    bool ok = SUCCEEDED(core->add_NavigationStarting(starting, &token))
-        && SUCCEEDED(core->add_NavigationCompleted(completed, &token))
-        && SUCCEEDED(core->add_NewWindowRequested(new_window, &token))
-        && SUCCEEDED(core4->add_DownloadStarting(download, &token));
+    // Every hook is tried, whatever the others did; the navigation, completion and window
+    // hooks do not need ICoreWebView2_4. Only downloads do.
+    bool ok = SUCCEEDED(core->add_NavigationStarting(starting, &token));
+    ok = SUCCEEDED(core->add_NavigationCompleted(completed, &token)) && ok;
+    ok = SUCCEEDED(core->add_NewWindowRequested(new_window, &token)) && ok;
+    ICoreWebView2_4* core4 = nullptr;
+    if (SUCCEEDED(core->QueryInterface(__uuidof(ICoreWebView2_4), (void**)&core4)) && core4)
+    {
+        ok = SUCCEEDED(core4->add_DownloadStarting(download, &token)) && ok;
+        core4->Release();
+    }
+    else ok = false;
     starting->Release();
     completed->Release();
     new_window->Release();
     download->Release();
-    core4->Release();
     core->Release();
     return ok;
 }
