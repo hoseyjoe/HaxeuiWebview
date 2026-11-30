@@ -210,7 +210,10 @@ class WebView
      * - `onDownload(uri, fileName)` when the page starts a download; none is ever made.
      *
      * Exceptions in a callback do not reach WebView2: a failing `onStarting` cancels. False
-     * when WebView2 could not be reached, or the guard is already installed.
+     * when WebView2 could not be reached, the guard is already installed, or any of the four
+     * hooks could not be added (downloads need a runtime with ICoreWebView2_4); the hooks that
+     * were added stay. Frames that launch an external app (mailto:, ...) are also stopped, where
+     * the runtime has ICoreWebView2_18; without it that is skipped and does not make this false.
      */
     public function guard(onStarting:(uri:String, isRedirect:Bool, userInitiated:Bool)->Bool,
         onCompleted:(uri:String, ok:Bool)->Void, onNewWindow:(uri:String, userInitiated:Bool)->Void,

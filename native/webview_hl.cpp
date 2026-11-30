@@ -470,6 +470,8 @@ class deny_saved_permissions_handler : public ICoreWebView2GetNonDefaultPermissi
 {
 public:
     explicit deny_saved_permissions_handler(ICoreWebView2Profile4* profile) : m_profile(profile) { m_profile->AddRef(); }
+    // Never invoked (the call failed, or WebView2 dropped it): the profile is still held
+    ~deny_saved_permissions_handler() { if (m_profile) m_profile->Release(); }
     ULONG STDMETHODCALLTYPE AddRef() { return ++m_ref_count; }
     ULONG STDMETHODCALLTYPE Release()
     {
@@ -538,7 +540,9 @@ HL_PRIM bool HL_NAME(hx_webview_deny_permissions)(void* w)
             && SUCCEEDED(profile->QueryInterface(__uuidof(ICoreWebView2Profile4), (void**)&profile4)) && profile4)
         {
             auto saved = new deny_saved_permissions_handler(profile4);
-            profile4->GetNonDefaultPermissionSettings(saved);
+            // Failed: the handler is never called, and the destructor lets the profile go
+            if (FAILED(profile4->GetNonDefaultPermissionSettings(saved)))
+                fprintf(stderr, "webview: could not list saved permission grants\n");
             saved->Release();
             profile4->Release();
         }
@@ -684,6 +688,20 @@ public:
     }
 };
 
+// A page (or a frame in it) launching an app for an external scheme (mailto:, ms-settings:,
+// ...): never. Top-level navigations to such schemes are already cancelled by the Haxe side
+// in NavigationStarting; this catches what frames start, which that hook does not see.
+class guard_external_scheme_handler : public guard_handler_base<ICoreWebView2LaunchingExternalUriSchemeEventHandler>
+{
+public:
+    explicit guard_external_scheme_handler(Guard* guard) : guard_handler_base(guard) {}
+    HRESULT STDMETHODCALLTYPE Invoke(ICoreWebView2*, ICoreWebView2LaunchingExternalUriSchemeEventArgs* args)
+    {
+        args->put_Cancel(TRUE);
+        return S_OK;
+    }
+};
+
 // Hooks NavigationStarting, NavigationCompleted, NewWindowRequested and DownloadStarting to
 // the four closures. Once per webview. False when no ICoreWebView2 could be reached or any hook
 // (the download one included) could not be added.
@@ -710,6 +728,11 @@ HL_PRIM bool HL_NAME(hx_webview_guard)(void* w, vclosure* on_starting, vclosure*
     auto download = new guard_download_handler(g);
     // Every hook is tried, whatever the others did; the navigation, completion and window
     // hooks do not need ICoreWebView2_4. Only downloads do.
+    // Only the top-level document's navigations are hooked: frames get FrameNavigationStarting,
+    // which is not hooked here. A frame cannot move the page or MDWeb's address bar, so its own
+    // loads are left to it; what it could do beyond its box (open a window, download a file,
+    // launch an external app) is caught by NewWindowRequested and DownloadStarting, which
+    // cover frames too, and by LaunchingExternalUriScheme below.
     bool ok = SUCCEEDED(core->add_NavigationStarting(starting, &token));
     ok = SUCCEEDED(core->add_NavigationCompleted(completed, &token)) && ok;
     ok = SUCCEEDED(core->add_NewWindowRequested(new_window, &token)) && ok;
@@ -720,6 +743,19 @@ HL_PRIM bool HL_NAME(hx_webview_guard)(void* w, vclosure* on_starting, vclosure*
         core4->Release();
     }
     else ok = false;
+    // Best effort, and not part of `ok`: ICoreWebView2_18 is newer than the other hooks.
+    // On an older runtime it is skipped; frames can then still ask the system to launch an
+    // external scheme, behind WebView2's own "open this app?" prompt.
+    ICoreWebView2_18* core18 = nullptr;
+    if (SUCCEEDED(core->QueryInterface(__uuidof(ICoreWebView2_18), (void**)&core18)) && core18)
+    {
+        auto external = new guard_external_scheme_handler(g);
+        if (FAILED(core18->add_LaunchingExternalUriScheme(external, &token)))
+            fprintf(stderr, "webview: could not hook external scheme launches\n");
+        external->Release();
+        core18->Release();
+    }
+    else fprintf(stderr, "webview: no ICoreWebView2_18, external scheme launches from frames are not hooked\n");
     starting->Release();
     completed->Release();
     new_window->Release();
