@@ -247,7 +247,7 @@ class HaxeWebview extends Box {
                 _iframe.src = value;
             }
         #else
-            if (webview != null && value != null) {
+            if (webview != null && value != null && !guardFailed) {
                 try webview.navigate(value) catch (e:Dynamic) {};
             }
         #end
@@ -263,7 +263,7 @@ class HaxeWebview extends Box {
         #if js
             if (value != null) _iframe.srcdoc = value;
         #else
-            if (webview != null && value != null) {
+            if (webview != null && value != null && !guardFailed) {
                 try webview.setHTML(value) catch (e:Dynamic) {};
             }
         #end
