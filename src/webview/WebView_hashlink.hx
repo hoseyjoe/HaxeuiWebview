@@ -200,6 +200,37 @@ class WebView
     }
 
     /**
+     * Reports what the page loads, opens and downloads by itself, on Windows (WebView2):
+     *
+     * - `onStarting(uri, isRedirect, userInitiated)` for every navigation, before it
+     *   happens; false cancels it.
+     * - `onCompleted(uri, ok)` when a navigation has finished (`ok` false: it failed or was
+     *   cancelled).
+     * - `onNewWindow(uri, userInitiated)` when the page asks for a window; none is ever made.
+     * - `onDownload(uri, fileName)` when the page starts a download; none is ever made.
+     *
+     * Exceptions in a callback do not reach WebView2: a failing `onStarting` cancels. False
+     * when WebView2 could not be reached, or the guard is already installed.
+     */
+    public function guard(onStarting:(uri:String, isRedirect:Bool, userInitiated:Bool)->Bool,
+        onCompleted:(uri:String, ok:Bool)->Void, onNewWindow:(uri:String, userInitiated:Bool)->Void,
+        onDownload:(uri:String, fileName:String)->Void):Bool
+    {
+        if (handle == null)
+            return false;
+
+        return Externs.hx_webview_guard(handle,
+            (uri, redirect, user) ->
+            {
+                try return onStarting(fromUtf8(uri), redirect, user) catch (e:Dynamic) trace('WebView onStarting threw: $e');
+                return false;
+            },
+            (uri, ok) -> { try onCompleted(fromUtf8(uri), ok) catch (e:Dynamic) trace('WebView onCompleted threw: $e'); },
+            (uri, user) -> { try onNewWindow(fromUtf8(uri), user) catch (e:Dynamic) trace('WebView onNewWindow threw: $e'); },
+            (uri, name) -> { try onDownload(fromUtf8(uri), fromUtf8(name)) catch (e:Dynamic) trace('WebView onDownload threw: $e'); });
+    }
+
+    /**
      * Returns the native handle of choice
      * 
      * @since 0.11
@@ -519,6 +550,13 @@ private extern class Externs
 
     // Can be found in native/webview_hl.cpp
     public static function hx_webview_deny_permissions(w:WindowPtr):Bool;
+
+    // Can be found in native/webview_hl.cpp
+    public static function hx_webview_guard(w:WindowPtr,
+        onStarting:(uri:hl.Bytes, isRedirect:Bool, userInitiated:Bool)->Bool,
+        onCompleted:(uri:hl.Bytes, ok:Bool)->Void,
+        onNewWindow:(uri:hl.Bytes, userInitiated:Bool)->Void,
+        onDownload:(uri:hl.Bytes, fileName:hl.Bytes)->Void):Bool;
 
     public static function webview_set_title(w:WindowPtr, title:hl.Bytes):Void;
 

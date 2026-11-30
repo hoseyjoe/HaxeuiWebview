@@ -85,6 +85,23 @@ class HaxeWebview extends Box {
         is denied. On Windows with HashLink; webview.h's own handler allows clipboard reads. */
     public var denyPermissions:Bool = true;
 
+    /**
+     * Navigation guard, on Windows with HashLink. When any of the four is set, the webview
+     * reports what a page does by itself, and none of it happens unless allowed here. Set
+     * them before the webview exists (the first page is guarded as well).
+     *
+     * - `onNavigationStarting(uri, isRedirect, userInitiated)`: before every navigation,
+     *   including the ones started from `url`; false cancels it. Unset, everything goes.
+     * - `onNavigationCompleted(uri, ok)`: a navigation finished (`ok` false: it failed or
+     *   was cancelled).
+     * - `onNewWindow(uri, userInitiated)`: the page asked for a window. None is ever made.
+     * - `onDownload(uri, fileName)`: the page started a download. None ever does.
+     */
+    public var onNavigationStarting:(uri:String, isRedirect:Bool, userInitiated:Bool)->Bool = null;
+    public var onNavigationCompleted:(uri:String, ok:Bool)->Void = null;
+    public var onNewWindow:(uri:String, userInitiated:Bool)->Void = null;
+    public var onDownload:(uri:String, fileName:String)->Void = null;
+
     /** Whether pages get the `notifyHost(message)` function. */
     public var notifyHost:Bool = true;
 
@@ -346,6 +363,18 @@ class HaxeWebview extends Box {
             #if hl
             // After webview.h's own handler, which allows clipboard reads, and before the first page
             if (denyPermissions && !webview.denyPermissions()) trace("HaxeWebview: could not deny page permissions");
+            #end
+            // Before the first page, so it is guarded as well. The callbacks are looked up when an
+            // event comes, so one set later takes effect.
+            #if hl
+            if (onNavigationStarting != null || onNavigationCompleted != null || onNewWindow != null || onDownload != null) {
+                var guarded = webview.guard(
+                    (uri, redirect, user) -> onNavigationStarting == null ? true : onNavigationStarting(uri, redirect, user),
+                    (uri, ok) -> if (onNavigationCompleted != null) onNavigationCompleted(uri, ok),
+                    (uri, user) -> if (onNewWindow != null) onNewWindow(uri, user),
+                    (uri, name) -> if (onDownload != null) onDownload(uri, name));
+                if (!guarded) trace("HaxeWebview: could not guard navigation");
+            }
             #end
             // Before the first page, so they apply to it as well
             if (onLinkClicked != null) {

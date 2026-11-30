@@ -65,6 +65,18 @@ static void callback_free(Callback* cb)
 // Keyed by webview + binding name so several webviews can bind the same JS name
 static std::map<std::pair<void*, std::string>, Callback*> g_binds;
 
+// The Haxe callbacks of a webview's navigation guard (hx_webview_guard), rooted while its
+// handlers can run. Types are checked by DEFINE_PRIM, so hl_call can call them directly.
+struct Guard
+{
+    vclosure* on_starting;   // (uri:Bytes, isRedirect:Bool, userInitiated:Bool) -> Bool
+    vclosure* on_completed;  // (uri:Bytes, ok:Bool) -> Void
+    vclosure* on_new_window; // (uri:Bytes, userInitiated:Bool) -> Void
+    vclosure* on_download;   // (uri:Bytes, fileName:Bytes) -> Void
+};
+
+static std::map<void*, Guard*> g_guards;
+
 // -----------------------------------------------------------------------
 // webview.h
 // -----------------------------------------------------------------------
@@ -97,6 +109,17 @@ HL_PRIM void HL_NAME(webview_destroy)(void* w)
         else ++it;
     }
     webview_destroy((webview_t)w);
+    // The handlers died with the webview, so the closures they called may go
+    auto g = g_guards.find(w);
+    if (g != g_guards.end())
+    {
+        hl_remove_root(&g->second->on_starting);
+        hl_remove_root(&g->second->on_completed);
+        hl_remove_root(&g->second->on_new_window);
+        hl_remove_root(&g->second->on_download);
+        delete g->second;
+        g_guards.erase(g);
+    }
 }
 DEFINE_PRIM(_VOID, webview_destroy, _WEBVIEW);
 
@@ -394,6 +417,17 @@ HL_PRIM bool HL_NAME(host_reclaim_focus)(void* widget)
 }
 DEFINE_PRIM(_BOOL, host_reclaim_focus, _WEBVIEW);
 
+// The webview's ICoreWebView2, reference added (the caller releases it); null if WebView2 is not up
+static ICoreWebView2* core_webview(void* w)
+{
+    if (!w) return nullptr;
+    auto controller = (ICoreWebView2Controller*)webview_get_native_handle((webview_t)w, WEBVIEW_NATIVE_HANDLE_KIND_BROWSER_CONTROLLER);
+    if (!controller) return nullptr;
+    ICoreWebView2* core = nullptr;
+    if (FAILED(controller->get_CoreWebView2(&core)) || !core) return nullptr;
+    return core;
+}
+
 // Sets every permission request to DENY. webview.h's own handler allows clipboard reads, and
 // WebView2 runs handlers in the order they were added, the last put_State winning: this one is
 // added after webview.h's, so it has the last word. Written like webview.h's COM handlers.
@@ -488,11 +522,8 @@ private:
 // False when no ICoreWebView2 could be reached.
 HL_PRIM bool HL_NAME(hx_webview_deny_permissions)(void* w)
 {
-    if (!w) return false;
-    auto controller = (ICoreWebView2Controller*)webview_get_native_handle((webview_t)w, WEBVIEW_NATIVE_HANDLE_KIND_BROWSER_CONTROLLER);
-    if (!controller) return false;
-    ICoreWebView2* core = nullptr;
-    if (FAILED(controller->get_CoreWebView2(&core)) || !core) return false;
+    ICoreWebView2* core = core_webview(w);
+    if (!core) return false;
     auto handler = new deny_permissions_handler();
     EventRegistrationToken token;
     HRESULT hr = core->add_PermissionRequested(handler, &token);
@@ -518,6 +549,185 @@ HL_PRIM bool HL_NAME(hx_webview_deny_permissions)(void* w)
     return SUCCEEDED(hr);
 }
 DEFINE_PRIM(_BOOL, hx_webview_deny_permissions, _WEBVIEW);
+
+// -----------------------------------------------------------------------
+// Navigation guard: what the page loads, opens or downloads by itself
+// -----------------------------------------------------------------------
+
+static std::string wide_to_utf8(LPCWSTR ws)
+{
+    if (!ws || !*ws) return std::string();
+    int n = WideCharToMultiByte(CP_UTF8, 0, ws, -1, nullptr, 0, nullptr, nullptr);
+    if (n <= 1) return std::string();
+    std::string out((size_t)n - 1, '\0');
+    WideCharToMultiByte(CP_UTF8, 0, ws, -1, &out[0], n, nullptr, nullptr);
+    return out;
+}
+
+// The IUnknown half of a WebView2 event handler; Invoke is written by each subclass, as
+// webview.h's own handlers do.
+template <class Handler>
+class guard_handler_base : public Handler
+{
+public:
+    ULONG STDMETHODCALLTYPE AddRef() { return ++m_ref_count; }
+    ULONG STDMETHODCALLTYPE Release()
+    {
+        if (m_ref_count > 1) return --m_ref_count;
+        delete this;
+        return 0;
+    }
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, LPVOID* ppv)
+    {
+        if (!ppv) return E_POINTER;
+        if (IsEqualIID(riid, IID_IUnknown) || IsEqualIID(riid, __uuidof(Handler)))
+        {
+            *ppv = static_cast<Handler*>(this);
+            AddRef();
+            return S_OK;
+        }
+        *ppv = nullptr;
+        return E_NOINTERFACE;
+    }
+
+protected:
+    explicit guard_handler_base(Guard* guard) : m_guard(guard) {}
+    Guard* m_guard;
+
+private:
+    ULONG m_ref_count = 1;
+};
+
+// A navigation the page (or MDWeb) starts. The Haxe side answers false to cancel it.
+class guard_starting_handler : public guard_handler_base<ICoreWebView2NavigationStartingEventHandler>
+{
+public:
+    explicit guard_starting_handler(Guard* guard) : guard_handler_base(guard) {}
+    HRESULT STDMETHODCALLTYPE Invoke(ICoreWebView2*, ICoreWebView2NavigationStartingEventArgs* args)
+    {
+        LPWSTR uri = nullptr;
+        BOOL redirected = FALSE, user = FALSE;
+        args->get_Uri(&uri);
+        args->get_IsRedirected(&redirected);
+        args->get_IsUserInitiated(&user);
+        std::string u = wide_to_utf8(uri);
+        if (uri) CoTaskMemFree(uri);
+        bool allow = hl_call3(bool, m_guard->on_starting, vbyte*, to_hl_bytes(u), bool, redirected != FALSE, bool, user != FALSE);
+        if (!allow) args->put_Cancel(TRUE);
+        return S_OK;
+    }
+};
+
+// Only a navigation that finished tells the host a page arrived
+class guard_completed_handler : public guard_handler_base<ICoreWebView2NavigationCompletedEventHandler>
+{
+public:
+    explicit guard_completed_handler(Guard* guard) : guard_handler_base(guard) {}
+    HRESULT STDMETHODCALLTYPE Invoke(ICoreWebView2* sender, ICoreWebView2NavigationCompletedEventArgs* args)
+    {
+        BOOL ok = FALSE;
+        args->get_IsSuccess(&ok);
+        LPWSTR uri = nullptr;
+        sender->get_Source(&uri);
+        std::string u = wide_to_utf8(uri);
+        if (uri) CoTaskMemFree(uri);
+        hl_call2(void, m_guard->on_completed, vbyte*, to_hl_bytes(u), bool, ok != FALSE);
+        return S_OK;
+    }
+};
+
+// A window the page asks for is never made: the host is told, and decides what to do
+class guard_new_window_handler : public guard_handler_base<ICoreWebView2NewWindowRequestedEventHandler>
+{
+public:
+    explicit guard_new_window_handler(Guard* guard) : guard_handler_base(guard) {}
+    HRESULT STDMETHODCALLTYPE Invoke(ICoreWebView2*, ICoreWebView2NewWindowRequestedEventArgs* args)
+    {
+        args->put_Handled(TRUE);
+        LPWSTR uri = nullptr;
+        BOOL user = FALSE;
+        args->get_Uri(&uri);
+        args->get_IsUserInitiated(&user);
+        std::string u = wide_to_utf8(uri);
+        if (uri) CoTaskMemFree(uri);
+        hl_call2(void, m_guard->on_new_window, vbyte*, to_hl_bytes(u), bool, user != FALSE);
+        return S_OK;
+    }
+};
+
+// A download is never allowed to start (so no file reaches the disk, nor the download
+// dialog): the host is told its address and file name.
+class guard_download_handler : public guard_handler_base<ICoreWebView2DownloadStartingEventHandler>
+{
+public:
+    explicit guard_download_handler(Guard* guard) : guard_handler_base(guard) {}
+    HRESULT STDMETHODCALLTYPE Invoke(ICoreWebView2*, ICoreWebView2DownloadStartingEventArgs* args)
+    {
+        args->put_Cancel(TRUE);
+        args->put_Handled(TRUE);
+        std::string uri, path;
+        ICoreWebView2DownloadOperation* op = nullptr;
+        if (SUCCEEDED(args->get_DownloadOperation(&op)) && op)
+        {
+            LPWSTR s = nullptr;
+            if (SUCCEEDED(op->get_Uri(&s))) uri = wide_to_utf8(s);
+            if (s) CoTaskMemFree(s);
+            s = nullptr;
+            if (SUCCEEDED(op->get_ResultFilePath(&s))) path = wide_to_utf8(s);
+            if (s) CoTaskMemFree(s);
+            op->Release();
+        }
+        size_t slash = path.find_last_of("\\/");
+        std::string name = slash == std::string::npos ? path : path.substr(slash + 1);
+        hl_call2(void, m_guard->on_download, vbyte*, to_hl_bytes(uri), vbyte*, to_hl_bytes(name));
+        return S_OK;
+    }
+};
+
+// Hooks NavigationStarting, NavigationCompleted, NewWindowRequested and DownloadStarting to
+// the four closures. Once per webview. False when no ICoreWebView2 could be reached or a hook
+// could not be added.
+HL_PRIM bool HL_NAME(hx_webview_guard)(void* w, vclosure* on_starting, vclosure* on_completed, vclosure* on_new_window, vclosure* on_download)
+{
+    if (!w || !on_starting || !on_completed || !on_new_window || !on_download) return false;
+    if (g_guards.find(w) != g_guards.end()) return false;
+    ICoreWebView2* core = core_webview(w);
+    if (!core) return false;
+    ICoreWebView2_4* core4 = nullptr;
+    if (FAILED(core->QueryInterface(__uuidof(ICoreWebView2_4), (void**)&core4)) || !core4)
+    {
+        core->Release();
+        return false;
+    }
+    Guard* g = new Guard{on_starting, on_completed, on_new_window, on_download};
+    hl_add_root(&g->on_starting);
+    hl_add_root(&g->on_completed);
+    hl_add_root(&g->on_new_window);
+    hl_add_root(&g->on_download);
+    g_guards[w] = g;
+
+    EventRegistrationToken token;
+    auto starting = new guard_starting_handler(g);
+    auto completed = new guard_completed_handler(g);
+    auto new_window = new guard_new_window_handler(g);
+    auto download = new guard_download_handler(g);
+    bool ok = SUCCEEDED(core->add_NavigationStarting(starting, &token))
+        && SUCCEEDED(core->add_NavigationCompleted(completed, &token))
+        && SUCCEEDED(core->add_NewWindowRequested(new_window, &token))
+        && SUCCEEDED(core4->add_DownloadStarting(download, &token));
+    starting->Release();
+    completed->Release();
+    new_window->Release();
+    download->Release();
+    core4->Release();
+    core->Release();
+    return ok;
+}
+DEFINE_PRIM(_BOOL, hx_webview_guard, _WEBVIEW
+    _FUN(_BOOL, _BYTES _BOOL _BOOL)
+    _FUN(_VOID, _BYTES _BOOL)
+    _FUN(_VOID, _BYTES _BOOL)
+    _FUN(_VOID, _BYTES _BYTES));
 
 // Gives keyboard focus to the page, as a click in it would: the controller's MoveFocus, since
 // SetFocus on the child window alone leaves document.hasFocus() false
