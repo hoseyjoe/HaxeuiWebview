@@ -1,14 +1,17 @@
 package ;
 
-import haxe.ui.HaxeUIApp;
+import haxe.ui.Toolkit;
+import haxe.ui.core.Application;
+import haxe.ui.locale.LocaleManager;
 
 class Main {
     public static function main() {
-        var app = new HaxeUIApp();
-        app.ready(function() {
-            app.addComponent(new MainView());
-
-            app.start();
-        });
+        LocaleManager.translateAssigned = false;
+        var app = new Application();
+        app.onReady = () -> {
+            Toolkit.theme = "default";
+            app.mainWindow.addComponent(new MainView());
+        };
+        app.start();
     }
 }

@@ -1,0 +1,7 @@
+# The web view in a browser, looked at by hand: serve this folder on localhost and open test/check-web.html.
+-cp src
+-cp test
+-main CheckWeb
+haxeui3-html5.hxml
+-D js-es=6
+-js build/test/check-web.js

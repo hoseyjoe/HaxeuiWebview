@@ -1,7 +1,6 @@
+# The demo on Heaps. Build the library first (native/build.bat), then: cd build/heaps && hl main.hl
 --main Main
 --class-path src
---library haxeui-core
---library haxeui-heaps
---library hlsdl
+haxeui3-heaps.hxml
+-D windowSize=1280x800
 --hl build/heaps/main.hl
---cmd cd build/heaps && hl main.hl

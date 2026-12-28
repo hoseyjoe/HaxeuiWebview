@@ -7,6 +7,7 @@
     import webview.host.NativeHost;
 #end
 #if js
+    import haxe.ui.containers.dialogs.MessageBox;
     import js.html.IFrameElement;
     import js.Browser;
     import haxe.ui.backend.html5.HtmlUtils;
@@ -131,22 +132,15 @@ class HaxeWebview extends Box {
         #else
             _iframe = Browser.document.createIFrameElement();
             _iframe.frameBorder = "none";
-            this.element.append(_iframe);
+            _iframe.style.display = "block";
         #end
-        
     }
     #if js
         public function getPageObject(exp:String, callback:(value:String)->Void):Void{
             var msg = new MessageBox();
             msg.title = "Alert";
-            msg.text = 'Not available in HaxeWebview.  Uncaught DOMException: Permission denied to access property "document"';
-            msg.buttons = DialogButton.OK; // Single OK button
-            msg.onDialogClosed = function(event:DialogEvent) {
-                if (event.button == DialogButton.OK) {
-                    trace("User pressed OK");
-                }               
-            };
-            msg.showDialog();
+            msg.message = 'Not available in HaxeWebview.  Uncaught DOMException: Permission denied to access property "document"';
+            msg.open(this);
         }
     #elseif hl
         /**
@@ -551,16 +545,18 @@ class HaxeWebview extends Box {
             holes.push({x: x1, y: y1, w: x2 - x1, h: y2 - y1});
         }
     #elseif js
-    
-        private override function validateComponentLayout():Bool {
-            var b = super.validateComponentLayout();
-            
-            if (width > 0 && height > 0) {
-                _iframe.width = HtmlUtils.px(width);
-                _iframe.height = HtmlUtils.px(height);
+        // A component has its element from here on
+        private override function onComponentCreated():Void {
+            super.onComponentCreated();
+            element.appendChild(_iframe);
+        }
+
+        private override function onComponentLayoutChanged():Void {
+            super.onComponentLayoutChanged();
+            if (actualWidth > 0 && actualHeight > 0) {
+                _iframe.width = HtmlUtils.px(actualWidth);
+                _iframe.height = HtmlUtils.px(actualHeight);
             }
-            
-            return b;
         }
     #end
 }

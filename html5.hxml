@@ -1,5 +1,6 @@
+# The demo in a browser
 --main Main
 --class-path src
---library haxeui-core
---library haxeui-html5
+haxeui3-html5.hxml
+-D js-es=6
 --js build/haxeui/main.js

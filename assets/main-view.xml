@@ -6,18 +6,18 @@
     </style>
     <menubar width="100%">
         <menu text="File">
-            <menu-item text="New" />
-            <menu-item text="Open..." />
+            <menuitem text="New" />
+            <menuitem text="Open..." />
             <menu text="Recent">
-                <menu-item text="haxeui.org" />
-                <menu-item text="google.com" />
+                <menuitem text="haxeui.org" />
+                <menuitem text="google.com" />
             </menu>
-            <menu-separator />
-            <menu-item text="Exit" />
+            <menuseparator />
+            <menuitem text="Exit" />
         </menu>
         <menu text="View">
-            <menu-checkbox text="Dev tools" />
-            <menu-item text="Reload" />
+            <menucheckbox text="Dev tools" />
+            <menuitem text="Reload" />
         </menu>
     </menubar>
     <hbox>
@@ -33,19 +33,13 @@
         <button text="Google?" id="button1" style="color: red;" />
         <button text="Document title!" id="button2" style="color: green;" />
         <button text="DOM..." id="button3" style="color: blue;" />
-    </hbox>  
-    <splitter direction="vertical" width="100%" height="100%">
-        <hbox height="100%" width="100%" >
-            <splitter direction="horizontal" width="100%" height="100%">
-                <HaxeWebview id="mywebview" width="50%" height="100%" url="https://haxeui.org"/>
-                <HaxeWebview id="mywebview2" width="50%" height="100%" url="https://haxeui.org/explorer/"/>
-            </splitter>
-        </hbox>
-        <hbox height="100%" width="100%" >
-            <splitter direction="horizontal" width="100%" height="100%">
-                <HaxeWebview id="mywebview3" width="50%" height="100%" url="https://haxeui.org/api/getting-started/"/>
-                <HaxeWebview id="mywebview4" width="50%" height="100%" url="https://haxeui.org/builder/"/>
-            </splitter>
-        </hbox>
+    </hbox>
+    <splitter width="100%" height="50%">
+        <haxewebview id="mywebview" width="50%" height="100%" url="https://haxeui.org"/>
+        <haxewebview id="mywebview2" width="50%" height="100%" url="https://haxeui.org/explorer/"/>
+    </splitter>
+    <splitter width="100%" height="50%">
+        <haxewebview id="mywebview3" width="50%" height="100%" url="https://haxeui.org/api/getting-started/"/>
+        <haxewebview id="mywebview4" width="50%" height="100%" url="https://haxeui.org/builder/"/>
     </splitter>
 </vbox>
