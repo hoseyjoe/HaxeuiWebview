@@ -34,7 +34,11 @@ in `HaxeWebview.overlays`.
 
 They need Node, PowerShell 7 and the heaps-drive haxelib. `check.mjs` runs small apps with their windows off-screen and
 pages from this computer, and takes one to two minutes. `--only <words>` runs some of the steps and `--shots <folder>`
-keeps pictures. Steps the component is known not to pass are listed in `CheckMain.KNOWN`.
+keeps pictures. Steps the component is known not to pass are listed in `CheckMain.KNOWN`. WebView2 draws in software there;
+`--gpu` lets it use the graphics card, whose driver can hold the first picture back for many seconds.
+
+On HashLink the native view goes with the component: it is hidden while the component, or anything it is in, is hidden or
+taken out of the window, and comes back with it. `hideWebView` and `showWebView` still hide the page alone.
 
 The browser build is looked at by hand: `haxe check-html5.hxml`, serve this folder on localhost and open
 `test/check-web.html`.

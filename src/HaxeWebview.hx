@@ -32,6 +32,9 @@ class HaxeWebview extends Box {
         // False after hideWebView: moving the native view would show it again (on Windows,
         // SetWindowPos with SWP_SHOWWINDOW), so its rect is only applied once it is shown
         private var webViewShown:Bool = true;
+        // Whether the component is on show: in a window, and neither it nor what it is in is hidden.
+        // The native view goes with it.
+        private var onShow:Bool = true;
         private var frameEvent:haxe.MainLoop.MainEvent;
         private var lastRectKey:String = "";
         // Still of the webview, drawn under HaxeUI while holes are cut so popups look like they sit on top of it
@@ -170,7 +173,7 @@ class HaxeWebview extends Box {
         */
         public function getPageObject(jsExpression:String, callback:(value:String)->Void):Void
         {
-            if (webview.handle == null)
+            if (webview == null || webview.handle == null)
                 return;
 
             var tempName = "__getPageObject_" + Std.random(999999);
@@ -270,13 +273,15 @@ class HaxeWebview extends Box {
     #if hl
         // The native view is placed in window pixels, and a component is laid out in units that the
         // window draws `scale` times larger.
-        private function pixelRect(c:Component):{x:Int, y:Int, w:Int, h:Int} {
+        private function pixelRect(c:Component):{x:Int, y:Int, w:Int, h:Int, right:Int, bottom:Int} {
             var window = applicationWindow.instance;
             var scale = window == null ? 1 : window.scale;
             var at = c.localToGlobalPosition(0, 0);
             return {
                 x: Math.floor(at.x * scale), y: Math.floor(at.y * scale),
-                w: Math.ceil(c.actualWidth * scale), h: Math.ceil(c.actualHeight * scale)
+                w: Math.ceil(c.actualWidth * scale), h: Math.ceil(c.actualHeight * scale),
+                // The last pixels it is drawn on: a place between two pixels adds one
+                right: Math.ceil((at.x + c.actualWidth) * scale), bottom: Math.ceil((at.y + c.actualHeight) * scale)
             };
         }
 
@@ -300,6 +305,11 @@ class HaxeWebview extends Box {
          */
         private function startWebView(attempt:Int):Void {
             startTimer = null;
+            // Taken out of its window since the last attempt: it waits until it is in one again
+            if (applicationWindow.instance == null) {
+                startTimer = haxe.Timer.delay(() -> startWebView(attempt), START_RETRY_MS);
+                return;
+            }
             createEmbeddedWebView();
             if (webview == null) {
                 if (guardFailed) return; // the profile folder could not be set: no later attempt heals that
@@ -396,7 +406,8 @@ class HaxeWebview extends Box {
             });
 
             // Hidden before it existed: it stays hidden, and is placed when shown
-            if (!webViewShown) host.setVisible(false);
+            onShow = isShown();
+            if (!webViewShown || !onShow) host.setVisible(false);
             placeWebView();
         }
 
@@ -408,7 +419,7 @@ class HaxeWebview extends Box {
         }
 
         public function setWebViewRect(x:Int, y:Int, w:Int, h:Int):Void {
-            if (webview == null || !webViewShown) return;
+            if (webview == null || !webViewShown || !onShow) return;
             host.setRect(x, y, w, h);
         }
 
@@ -427,7 +438,7 @@ class HaxeWebview extends Box {
         public function showWebView():Void {
             if (webViewShown) return;
             webViewShown = true;
-            if (webview == null) return;
+            if (webview == null || !onShow) return;
             host.setVisible(true);
             // Wherever the component moved to while hidden
             placeWebView();
@@ -443,17 +454,27 @@ class HaxeWebview extends Box {
             // Heaps' message pump dispatches WebView2's messages. HxWebView's process() isn't for here: it
             // uses a blocking GetMessage that would stall the frame loop until input.
 
+            if (isShown() != onShow) {
+                onShow = !onShow;
+                if (webViewShown) {
+                    host.setVisible(onShow);
+                    placeWebView();
+                }
+            }
+            if (!onShow) return;
+
             // Parents can move us without relayouting this component, so track the rect every frame
             var r = pixelRect(this);
             var rectKey = '${r.x},${r.y},${r.w},${r.h}';
             if (rectKey != lastRectKey && r.w > 0 && r.h > 0) {
                 lastRectKey = rectKey;
                 setWebViewRect(r.x, r.y, r.w, r.h);
-                if (snapshot != null) {
-                    // In layout units: the snapshot sits inside this (scaled) component
-                    snapshot.width = actualWidth;
-                    snapshot.height = actualHeight;
-                }
+            }
+            // In layout units, which a change of scale changes while the pixels stay: the snapshot sits
+            // inside this (scaled) component
+            if (snapshot != null && (snapshot.width != actualWidth || snapshot.height != actualHeight)) {
+                snapshot.width = actualWidth;
+                snapshot.height = actualHeight;
             }
             updateClipHoles();
         }
@@ -539,8 +560,8 @@ class HaxeWebview extends Box {
             var r = pixelRect(c);
             var x1 = Std.int(Math.max(r.x - own.x, 0));
             var y1 = Std.int(Math.max(r.y - own.y, 0));
-            var x2 = Std.int(Math.min(r.x + r.w - own.x, own.w));
-            var y2 = Std.int(Math.min(r.y + r.h - own.y, own.h));
+            var x2 = Std.int(Math.min(r.right - own.x, own.w));
+            var y2 = Std.int(Math.min(r.bottom - own.y, own.h));
             if (x2 <= x1 || y2 <= y1) return;
             holes.push({x: x1, y: y1, w: x2 - x1, h: y2 - y1});
         }
