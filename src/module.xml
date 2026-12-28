@@ -1,8 +1,5 @@
-<module id="my-module">
+<module id="haxewebview">
     <components>
-        <class name="HaxeWebview" />
+        <class alias="haxewebview" class="HaxeWebview" />
     </components>
 </module>
-
-
-            

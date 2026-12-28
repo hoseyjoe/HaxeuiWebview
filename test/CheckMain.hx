@@ -1,12 +1,11 @@
-import haxe.ui.HaxeUIApp;
 import haxe.ui.Toolkit;
 import haxe.ui.containers.Absolute;
 import haxe.ui.containers.dialogs.Dialog;
+import haxe.ui.core.Application;
 import haxe.ui.core.Component;
-import haxe.ui.core.Screen;
 import haxe.ui.components.DropDown;
-import haxe.ui.components.Label;
-import haxe.ui.data.ArrayDataSource;
+import haxe.ui.locale.LocaleManager;
+import haxe.ui.notifications.NotificationManager;
 import haxe.ui.tooltips.ToolTipManager;
 
 /**
@@ -40,11 +39,10 @@ import haxe.ui.tooltips.ToolTipManager;
 </absolute>')
 class CheckMain extends Absolute {
     /** Whether Toolkit.scale may change while the app runs. */
-    static inline var SCALES_LIVE = false;
+    static inline var SCALES_LIVE = true;
 
-    /** Steps of test/check.mjs that this branch's web view fails: it cuts itself away under its own dialog, and
-        still starts when it was removed before it was ready. No app here does either. */
-    public static final KNOWN = ["in a dialog", "gone early"];
+    /** Steps of test/check.mjs that this branch's web view fails. */
+    public static final KNOWN:Array<String> = [];
 
     public final outer:HaxeWebview;
     public var inner:HaxeWebview = null;
@@ -56,36 +54,34 @@ class CheckMain extends Absolute {
         drive.heaps.OffScreen.install();
         var scale = Sys.getEnv("CHECK_SCALE");
         Toolkit.scale = scale == null ? 1 : Std.parseFloat(scale);
-        var app = new HaxeUIApp();
-        app.ready(() -> {
+        LocaleManager.translateAssigned = false;
+        var app = new Application();
+        app.onReady = () -> {
+            Toolkit.theme = "default";
             var check = new CheckMain();
-            app.addComponent(check);
+            app.mainWindow.addComponent(check);
             if (Sys.getEnv("CHECK_EARLY") == "1") check.takeOut();
-            app.start();
-            var scene:h2d.Scene = cast Screen.instance.root;
-            drive.Start.start(new CheckHost(check), [new drive.haxeui.Targets(scene)], scene, hxd.Window.getInstance(), Sys.getCwd());
-        });
+            drive.Start.start(new CheckHost(check), [new drive.haxeui3.Targets()], haxe.ui.backend.ApplicationImpl.heapsApp.s2d, hxd.Window.getInstance(), Sys.getCwd());
+        };
+        app.start();
     }
 
     function new() {
         super();
         outer = view("wv");
         place.addComponent(outer);
-        shift.onClick = _ -> spacer.hidden = !spacer.hidden;
-        dialog.onClick = _ -> {
+        shift.onTrigger = _ -> spacer.hidden = !spacer.hidden;
+        dialog.onTrigger = _ -> {
             var list = new DropDown();
-            list.id = "pick2";
+            list.componentId = "pick2";
             list.text = "Pick two";
-            var items = new ArrayDataSource<Dynamic>();
-            for (text in ["Four", "Five", "Six"]) items.add({text: text});
-            list.dataSource = items;
+            list.items = [for (text in ["Four", "Five", "Six"]) {text: text}];
             openDialog("A dialog", list);
         };
-        inDialog.onClick = _ -> {
+        inDialog.onTrigger = _ -> {
             inner = view("inner");
-            inner.percentWidth = inner.percentHeight = null;
-            inner.width = 400;
-            inner.height = 250;
+            inner.componentWidth = 400;
+            inner.componentHeight = 250;
             openDialog("A page", inner);
         };
     }
@@ -95,14 +91,14 @@ class CheckMain extends Absolute {
         box.title = title;
         box.buttons = DialogButton.CLOSE;
         box.addComponent(what);
-        box.showDialog();
+        box.open(this);
     }
 
     function view(id:String):HaxeWebview {
         var url = Sys.getEnv("CHECK_URL");
         var v = new HaxeWebview();
-        v.id = id;
-        v.percentWidth = v.percentHeight = 100;
+        v.componentId = id;
+        v.componentWidth = v.componentHeight = "100%";
         v.notifyHost = false;
         v.denyPermissions = Sys.getEnv("CHECK_DENY") != "0";
         v.forceGuardFailure = Sys.getEnv("CHECK_FAIL") == "1";
@@ -126,6 +122,11 @@ class CheckMain extends Absolute {
     public function tip(on:Bool):Void {
         if (on) ToolTipManager.instance.showToolTipAt(300, 300, {tipData: {text: "A tip that is long enough"}});
         else ToolTipManager.instance.hideCurrentToolTip();
+    }
+
+    public function notify(on:Bool):Void {
+        if (on) NotificationManager.instance.addNotification({title: "Note", body: "A notification", expiryMs: -1});
+        else NotificationManager.instance.clearNotifications();
     }
 
     public function overlay(on:Bool):Void {
@@ -156,6 +157,7 @@ private class CheckHost implements drive.IDriveHost {
         if (args.hide == true) v.hideWebView();
         if (args.show == true) v.showWebView();
         if (args.tip != null) check.tip(args.tip);
+        if (args.notify != null) check.notify(args.notify);
         if (args.overlay != null) check.overlay(args.overlay);
         var scaled = args.scale == null ? null : check.scaleTo(args.scale);
         if (args.ask != null) {

@@ -187,6 +187,16 @@ step("tip", {}, async app => {
   await app.clear(at);
 });
 
+step("notification", {}, async app => {
+  await app.up(); await app.placed();
+  await app.state({ notify: true });
+  await sleep(1000); // it slides in
+  const at = await app.over("A notification");
+  await app.picture();
+  await app.state({ notify: false });
+  await app.clear(at);
+});
+
 /** The page beside a dialog: dimmed by what covers it, not gone. */
 async function dimmed(app) {
   const r = await app.rect("#wv");
@@ -353,7 +363,7 @@ const only = option("only");
 const todo = steps.filter(s => !only || s.name.includes(only));
 const results = new Map(), known = new Set(); // known: what this branch's web view never did (CheckMain.KNOWN)
 const started = Date.now();
-await Promise.all([0, 1, 2, 3].map(async () => {
+await Promise.all([0, 1, 2, 3, 4, 5].map(async () => {
   for (let s; (s = todo.shift());) {
     let app = null;
     const env = Object.fromEntries(Object.entries(s.env).filter(([, v]) => v !== undefined));

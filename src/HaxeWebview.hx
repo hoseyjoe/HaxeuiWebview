@@ -1,22 +1,5 @@
 
 
-import haxe.ui.containers.dialogs.Dialog.DialogEvent;
-import haxe.ui.containers.dialogs.Dialog.DialogButton;
-import haxe.ui.containers.dialogs.MessageBox;
-#if (openfl || nme)     
-    import openfl.display.Sprite;
-    import openfl.Lib;
-    import openfl.events.Event;
-
-    import webview.WebView;
-    import webview.WebView.WebViewSizeHint;
-    import webview.WebView.WebViewNativeHandleKind;
-    import webview.host.INativeHost;
-    import webview.host.INativeHost.ClipRect;
-    import webview.host.NativeHost;
-    import cpp.Pointer;
-    import cpp.Void as CVoid;
-#end
 #if hl
     import webview.WebView_hashlink;
     import webview.host.INativeHost;
@@ -28,18 +11,16 @@ import haxe.ui.containers.dialogs.MessageBox;
     import js.Browser;
     import haxe.ui.backend.html5.HtmlUtils;
 #end
-import haxe.ui.events.Events;
 import haxe.ui.containers.Box;
 import haxe.ui.core.Component;
-import haxe.ui.core.Screen;
-import haxe.ui.Toolkit;
+import haxe.ui.popups.PopupLayer;
 
 class HaxeWebview extends Box {
-    #if (cpp || hl)
+    #if hl
         /**
          * Components inside the normal view tree that should also draw over webviews
-         * (e.g. a floating panel). Popups (menus, dropdowns, dialogs, tooltips) are
-         * picked up automatically since HaxeUI puts them on their own Screen root.
+         * (e.g. a floating panel). Popups (menus, dropdowns, dialogs, tooltips) and
+         * notifications are picked up by themselves: HaxeUI puts them in roots of their own.
          */
         public static var overlays:Array<Component> = [];
 
@@ -50,8 +31,6 @@ class HaxeWebview extends Box {
         // False after hideWebView: moving the native view would show it again (on Windows,
         // SetWindowPos with SWP_SHOWWINDOW), so its rect is only applied once it is shown
         private var webViewShown:Bool = true;
-    #end
-    #if hl
         private var frameEvent:haxe.MainLoop.MainEvent;
         private var lastRectKey:String = "";
         // Still of the webview, drawn under HaxeUI while holes are cut so popups look like they sit on top of it
@@ -146,10 +125,9 @@ class HaxeWebview extends Box {
     #end
     public function new() {
         super();
-        #if (cpp || hl)
+        #if hl
             host = NativeHost.create();
-            // HL/Heaps has no stage events; the webview is created in onReady instead
-            #if cpp addEventListener(Event.ADDED_TO_STAGE, onAddedToStage); #end
+            // The webview itself is made in onComponentReady
         #else
             _iframe = Browser.document.createIFrameElement();
             _iframe.frameBorder = "none";
@@ -170,7 +148,7 @@ class HaxeWebview extends Box {
             };
             msg.showDialog();
         }
-    #elseif (cpp || hl)
+    #elseif hl
         /**
         * Gets a JavaScript object/property from the page as a string.
         * 
@@ -295,28 +273,21 @@ class HaxeWebview extends Box {
         return sandbox;
     }
 
-    #if (cpp || hl)
-        private override function validateComponentLayout():Bool {
-            var b = super.validateComponentLayout();
-            if (width > 0 && height > 0) {
-                setWebViewRect(Math.floor(screenLeft), Math.floor(screenTop), pixelWidth(this), pixelHeight(this));
-            }
-            return b;
+    #if hl
+        // The native view is placed in window pixels, and a component is laid out in units that the
+        // window draws `scale` times larger.
+        private function pixelRect(c:Component):{x:Int, y:Int, w:Int, h:Int} {
+            var window = applicationWindow.instance;
+            var scale = window == null ? 1 : window.scale;
+            var at = c.localToGlobalPosition(0, 0);
+            return {
+                x: Math.floor(at.x * scale), y: Math.floor(at.y * scale),
+                w: Math.ceil(c.actualWidth * scale), h: Math.ceil(c.actualHeight * scale)
+            };
         }
 
-        // The native view is placed in window pixels. screenLeft / screenTop already are (haxeui-core
-        // multiplies by Toolkit.scale), but width / height are layout units and must be scaled here.
-        private static inline function pixelWidth(c:Component):Int {
-            return Math.ceil(c.width * Toolkit.scaleX);
-        }
-
-        private static inline function pixelHeight(c:Component):Int {
-            return Math.ceil(c.height * Toolkit.scaleY);
-        }
-
-        #if hl
-        private override function onReady():Void {
-            super.onReady();
+        private override function onComponentReady():Void {
+            super.onComponentReady();
             if (host == null || webview != null) return;
             startWebView(0);
         }
@@ -342,7 +313,7 @@ class HaxeWebview extends Box {
                 else trace("HaxeWebview: WebView2 did not start after " + START_ATTEMPTS + " attempts");
                 return;
             }
-            // Heaps ticks MainLoop once per frame (there's no ENTER_FRAME / stage RESIZE)
+            // Heaps ticks MainLoop once per frame
             frameEvent = haxe.MainLoop.add(() -> onFrame(null));
             // A press reaching the Heaps window is outside the webview (or in a hole cut for a
             // popup): take keyboard focus back from it, or the field just clicked gets no keys
@@ -350,8 +321,7 @@ class HaxeWebview extends Box {
             hxd.Window.getInstance().addEventTarget(windowEvent);
         }
 
-        private override function onDestroy():Void {
-            super.onDestroy();
+        public override function destroyComponent():Void {
             if (startTimer != null) startTimer.stop();
             startTimer = null;
             if (frameEvent != null) frameEvent.stop();
@@ -361,21 +331,11 @@ class HaxeWebview extends Box {
             dropSnapshot();
             if (webview != null) webview.destroy();
             webview = null;
+            super.destroyComponent();
         }
-        #else
-        private override function onAddedToStage(e:Event):Void {
-            removeEventListener(Event.ADDED_TO_STAGE, onAddedToStage);
-            if (host == null) return;
-            createEmbeddedWebView();
-            stage.addEventListener(Event.RESIZE, onResize);
-            stage.addEventListener(Event.ENTER_FRAME, onFrame);
-        }
-        #end
 
         private function createEmbeddedWebView():Void {
-            #if (cpp || hl)
             var parent = host.findParentWindow();
-            #if hl
             // No window of this app's yet. Without a parent, webview.h would open a window of its own.
             if (parent == null) return;
             // WebView2 reads the folder when the webview makes its environment, inside new WebView
@@ -389,17 +349,13 @@ class HaxeWebview extends Box {
                     return;
                 }
             }
-            #end
             webview = new WebView(devTools, parent);
-            #if hl
             if (userDataFolder != null) try Sys.putEnv(USER_DATA_FOLDER, previousFolder) catch (e:Dynamic) {}
-            #end
             if (webview.handle == null) {
                 webview = null;
                 return;
             }
             if (!host.attach(webview)) trace("HaxeWebview: failed to embed webview into the host window");
-            #if hl
             // After webview.h's own handler, which allows clipboard reads, and before the first page
             if (denyPermissions && !webview.denyPermissions()) {
                 // A page that may be granted what it asks for is not loaded at all
@@ -407,10 +363,8 @@ class HaxeWebview extends Box {
                 guardFailed = true;
                 return;
             }
-            #end
             // Before the first page, so it is guarded as well. The callbacks are looked up when an
             // event comes, so one set later takes effect.
-            #if hl
             if (onNavigationStarting != null || onNavigationCompleted != null || onNewWindow != null || onDownload != null) {
                 var guarded = webview.guard(
                     (uri, redirect, user) -> onNavigationStarting == null ? true : onNavigationStarting(uri, redirect, user),
@@ -424,7 +378,6 @@ class HaxeWebview extends Box {
                     return;
                 }
             }
-            #end
             // Before the first page, so they apply to it as well
             if (onLinkClicked != null) {
                 webview.bind("__haxeOpenLink", (seq, req, _) -> {
@@ -450,167 +403,150 @@ class HaxeWebview extends Box {
 
             // Hidden before it existed: it stays hidden, and is placed when shown
             if (!webViewShown) host.setVisible(false);
-            // Initial position (absolute in window pixels)
-            setWebViewRect(Math.floor(screenLeft), Math.floor(screenTop), pixelWidth(this), pixelHeight(this));
-            #end
+            placeWebView();
         }
 
         /**
          * Gives keyboard focus to the embedded native webview, as a click in it would.
          */
         public function focusWebView():Bool {
-            #if hl
             return host != null && webview != null && host.focus();
-            #else
-            return false;
-            #end
         }
 
         public function setWebViewRect(x:Int, y:Int, w:Int, h:Int):Void {
-            #if (cpp || hl)
             if (webview == null || !webViewShown) return;
             host.setRect(x, y, w, h);
-            #end
         }
 
         /**
          * Hide the embedded native webview so HaxeUI dialogs render on top.
          */
         public function hideWebView():Void {
-            #if (cpp || hl)
             webViewShown = false;
             if (webview == null) return;
             host.setVisible(false);
-            #end
         }
 
         /**
          * Show the embedded native webview again after dialogs close.
          */
         public function showWebView():Void {
-            #if (cpp || hl)
             if (webViewShown) return;
             webViewShown = true;
             if (webview == null) return;
             host.setVisible(true);
             // Wherever the component moved to while hidden
-            setWebViewRect(Math.floor(screenLeft), Math.floor(screenTop), pixelWidth(this), pixelHeight(this));
-            #end
+            placeWebView();
         }
 
-        private function onResize(_):Void {
-            if (webview == null) return;
-
-            setWebViewRect(Math.floor(screenLeft), Math.floor(screenTop), pixelWidth(this), pixelHeight(this));
+        private function placeWebView():Void {
+            var r = pixelRect(this);
+            setWebViewRect(r.x, r.y, r.w, r.h);
         }
 
         private function onFrame(_):Void {
             if (webview == null) return;
-            // Win32: SDL's (or Heaps') message pump already dispatches WebView2's messages, and
-            // HxWebView's process() uses a blocking GetMessage that would stall the frame loop until input.
-            #if !(windows || hl)
-            webview.process(false);
-            #end
-            #if hl
+            // Heaps' message pump dispatches WebView2's messages. HxWebView's process() isn't for here: it
+            // uses a blocking GetMessage that would stall the frame loop until input.
+
             // Parents can move us without relayouting this component, so track the rect every frame
-            var x = Math.floor(screenLeft), y = Math.floor(screenTop), w = pixelWidth(this), h = pixelHeight(this);
-            var rectKey = '$x,$y,$w,$h';
-            if (rectKey != lastRectKey && w > 0 && h > 0) {
+            var r = pixelRect(this);
+            var rectKey = '${r.x},${r.y},${r.w},${r.h}';
+            if (rectKey != lastRectKey && r.w > 0 && r.h > 0) {
                 lastRectKey = rectKey;
-                setWebViewRect(x, y, w, h);
+                setWebViewRect(r.x, r.y, r.w, r.h);
                 if (snapshot != null) {
                     // In layout units: the snapshot sits inside this (scaled) component
-                    snapshot.width = this.width;
-                    snapshot.height = this.height;
+                    snapshot.width = actualWidth;
+                    snapshot.height = actualHeight;
                 }
             }
-            #end
             updateClipHoles();
         }
 
         /**
-         * Native webviews always draw above NME's GL surface, so rather than z-ordering we
+         * Native webviews always draw above Heaps' surface, so rather than z-ordering we
          * cut holes in the webview wherever a HaxeUI popup/overlay covers it.
          */
         private function updateClipHoles():Void {
-            var left = Math.floor(screenLeft);
-            var top = Math.floor(screenTop);
+            var window = applicationWindow.instance;
+            if (window == null) return;
             // All in window pixels, like the native view's region
-            var w = pixelWidth(this);
-            var h = pixelHeight(this);
+            var own = pixelRect(this);
             var holes:Array<ClipRect> = [];
+            // The dimming under a modal popup, as big as the window
+            var modalHoles:Array<ClipRect> = [];
 
-            var ownRoot = rootComponent;
-            var modals:Array<Component> = [];
-            for (c in Screen.instance.rootComponents) {
-                if (c == ownRoot) continue;
-                if (c.id == "modal-background" || c.id == "sidebar-modal-background") {
-                    modals.push(c);
+            // The window's roots, lowest first: a webview in a dialog is over the ones below it
+            var roots = @:privateAccess window.rootComponents;
+            for (i in roots.indexOf(rootComponent)...roots.length) {
+                var root = roots[i];
+                var layer = Std.downcast(root, PopupLayer);
+                if (layer == null) {
+                    if (root != rootComponent) addClipHole(holes, root, own);
                     continue;
                 }
-                addClipHole(holes, c, left, top, w, h);
+                // The layer covers the window; what is drawn is the popups in it. This webview can be
+                // in one of them, and then only those opened over that one are over it.
+                var popups = layer.openPopups;
+                var first = popups.indexOf(popupOf(layer)) + 1;
+                for (i in first...popups.length) addClipHole(holes, popups[i], own);
+                if (popups.indexOf(layer.modalPopup) >= first && layer.veil != null) addClipHole(modalHoles, layer.veil, own);
             }
-            for (c in overlays) {
-                if (Screen.instance.rootComponents.indexOf(c.rootComponent) == -1) continue;
-                addClipHole(holes, c, left, top, w, h);
-            }
+            for (c in overlays) if (c.applicationWindow.instance == window) addClipHole(holes, c, own);
 
-            #if hl
             // Snapshot before the first hole is cut, while the webview is still fully on screen
-            var modalHoles:Array<ClipRect> = [];
-            for (c in modals) addClipHole(modalHoles, c, left, top, w, h);
             if (holes.length > 0 || modalHoles.length > 0) {
-                if (snapshot == null) takeSnapshot(w, h);
+                if (snapshot == null) takeSnapshot(own.w, own.h);
             } else {
                 dropSnapshot();
             }
             // With a snapshot underneath, modal dimming can cover the webview too;
             // without one, keep the live webview visible (undimmed) behind them
             if (snapshot != null) holes = holes.concat(modalHoles);
-            #end
 
             // Only touch the native region when something actually changed
-            var key = '$w,$h';
+            var key = '${own.w},${own.h}';
             for (r in holes) key += '|${r.x},${r.y},${r.w},${r.h}';
             if (key == lastClipKey) return;
             lastClipKey = key;
             host.setClipHoles(holes);
         }
 
-        #if hl
+        /** The popup of `layer` that this webview is in, or null. */
+        private function popupOf(layer:PopupLayer):Component {
+            var c:Component = this;
+            while (c != null && c.parentComponent != layer) c = c.parentComponent;
+            return c;
+        }
+
         private function takeSnapshot(w:Int, h:Int):Void {
             var bytes = host.capture(w, h);
             if (bytes == null) return;
             // Captured in window pixels, shown in layout units inside this (scaled) component
             var pixels = new hxd.Pixels(w, h, bytes, hxd.PixelFormat.BGRA);
             snapshot = new h2d.Bitmap(h2d.Tile.fromTexture(h3d.mat.Texture.fromPixels(pixels)));
-            snapshot.width = this.width;
-            snapshot.height = this.height;
+            snapshot.width = actualWidth;
+            snapshot.height = actualHeight;
             // Above our style background, below any child components
-            @:privateAccess _container.addChild(snapshot);
+            addNativeChild(snapshot);
         }
 
         private function dropSnapshot():Void {
             if (snapshot == null) return;
-            snapshot.remove();
+            removeNativeChild(snapshot);
             snapshot.tile.dispose();
             snapshot = null;
         }
-        #end
 
-        private function addClipHole(holes:Array<ClipRect>, c:Component, left:Int, top:Int, w:Int, h:Int):Void {
-            var p = c;
-            while (p != null) {
-                if (p.hidden) return;
-                p = p.parentComponent;
-            }
-            if (c.width <= 0 || c.height <= 0) return;
-
+        private function addClipHole(holes:Array<ClipRect>, c:Component, own:{x:Int, y:Int, w:Int, h:Int}):Void {
+            if (!c.isShown()) return;
             // Intersect with this webview, in webview-local coordinates
-            var x1 = Std.int(Math.max(Math.floor(c.screenLeft) - left, 0));
-            var y1 = Std.int(Math.max(Math.floor(c.screenTop) - top, 0));
-            var x2 = Std.int(Math.min(Math.ceil(c.screenLeft + c.width * Toolkit.scaleX) - left, w));
-            var y2 = Std.int(Math.min(Math.ceil(c.screenTop + c.height * Toolkit.scaleY) - top, h));
+            var r = pixelRect(c);
+            var x1 = Std.int(Math.max(r.x - own.x, 0));
+            var y1 = Std.int(Math.max(r.y - own.y, 0));
+            var x2 = Std.int(Math.min(r.x + r.w - own.x, own.w));
+            var y2 = Std.int(Math.min(r.y + r.h - own.y, own.h));
             if (x2 <= x1 || y2 <= y1) return;
             holes.push({x: x1, y: y1, w: x2 - x1, h: y2 - y1});
         }

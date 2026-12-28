@@ -3,10 +3,7 @@
 -cp src
 -cp test
 -main CheckMain
--lib heaps
--lib hlsdl
--lib haxeui-core
--lib haxeui-heaps
+haxeui3-heaps.hxml
 -lib heaps-drive
 -D drive
 -D resourcesPath=assets
