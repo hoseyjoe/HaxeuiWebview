@@ -1,0 +1,385 @@
+// Drives the web view off-screen and checks what is on the window, and what a page can't do.
+//   native/build.bat, haxe check.hxml, then: node test/check.mjs [--only <words of a step>] [--shots <folder>]
+// Every step is an app of its own (test/CheckMain.hx) with its own profile in a temporary folder. The pages come from
+// a server on this computer. The window is never on a display and never takes the focus. Not checked, because it can't
+// be without the user's own things: focusWebView, which brings the window to the front, and reading the clipboard.
+import { spawn, execFileSync } from "node:child_process";
+import http from "node:http";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { createInterface } from "node:readline";
+import { pathToFileURL } from "node:url";
+
+const argv = process.argv.slice(2);
+const option = name => { const i = argv.indexOf("--" + name); return i < 0 ? null : argv[i + 1]; };
+const root = resolve(import.meta.dirname, "..");
+const shots = option("shots") ? resolve(option("shots")) : null;
+if (shots) mkdirSync(shots, { recursive: true });
+const lib = execFileSync("haxelib", ["libpath", "heaps-drive"], { encoding: "utf8", shell: true }).trim();
+const { connect } = await import(pathToFileURL(join(lib, "tools/drive.mjs")));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const temp = mkdtempSync(join(tmpdir(), "webview-check-"));
+
+// ---- the pages ----
+
+const GREEN = "#00aa00";
+const style = `<style>html{background:${GREEN}}</style>`;
+const page = (title, body = "") => `<!doctype html><title>${title}</title>${style}${body}`;
+const PAGES = {
+  green: page("start"),
+  second: page("second"),
+  nav: page("start", `<script>setTimeout(() => location.href = "/second", 300)</script>`),
+  refresh: page("start", `<meta http-equiv="refresh" content="0;url=/second">`),
+  form: page("start", `<form method="post" action="/second"></form><script>document.forms[0].submit()</script>`),
+  filelink: page("start", `<script>location.href = "/file"</script>`),
+  filescript: page("start", `<a id="a" download="x.bin" href="data:application/octet-stream,hello">x</a><script>a.click()</script>`),
+  popup: page("start", `<script>window.open("/second")</script>`),
+  location: page("waiting", `<script>navigator.geolocation.getCurrentPosition(() => document.title = "allowed", e => document.title = "refused " + e.code)</script>`),
+  link: page("start", `<a id="a" href="https://example.com/a?b=1">x</a><script>setTimeout(() => a.click(), 300)</script>`),
+};
+const asked = [];
+const server = http.createServer((q, r) => {
+  asked.push(q.url);
+  const name = q.url.slice(1).split("?")[0];
+  if (name === "file") { r.writeHead(200, { "content-type": "application/octet-stream", "content-disposition": "attachment; filename=canary.bin" }); return r.end("x"); }
+  r.writeHead(PAGES[name] ? 200 : 404, { "content-type": "text/html" });
+  r.end(PAGES[name] ?? "");
+});
+await new Promise(r => server.listen(0, "127.0.0.1", r));
+const base = `http://localhost:${server.address().port}/`;
+
+// ---- the window, as Windows shows it ----
+
+const looker = spawn("pwsh", ["-NoProfile", "-File", join(root, "test/window.ps1")], { stdio: ["pipe", "pipe", "inherit"] });
+const lines = createInterface({ input: looker.stdout })[Symbol.asyncIterator]();
+let turn = Promise.resolve();
+/** The windows of a process and the colours at `points`; one question at a time. */
+function look(pid, points = [], file = "") {
+  const mine = turn.then(async () => {
+    looker.stdin.write(`${pid}|${file}|${points.map(p => p.map(Math.round).join(",")).join(";")}\n`);
+    const answer = JSON.parse((await lines.next()).value);
+    if (answer.error) throw new Error(answer.error);
+    return answer;
+  });
+  turn = mine.catch(() => {});
+  return mine;
+}
+
+// ---- an app ----
+
+async function until(what, check, ms = 6000) {
+  const end = Date.now() + ms;
+  let last;
+  do {
+    try { last = await check(); if (last) return last; } catch (e) { last = e.message; }
+    await sleep(80);
+  } while (Date.now() < end);
+  throw new Error(`never: ${what} (last: ${JSON.stringify(last)?.slice(0, 300)})`);
+}
+const equal = (got, want, what) => { if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error(`${what}: ${JSON.stringify(got)}, not ${JSON.stringify(want)}`); };
+
+class App {
+  static all = new Set();
+  log = "";
+
+  static async open(name, env) {
+    const app = new App();
+    app.name = name;
+    app.work = join(temp, name.replace(/\W+/g, "-"));
+    mkdirSync(app.work);
+    for (const f of ["build/test/check.hl", "build/heaps/webview.hdll"]) cpSync(join(root, f), join(app.work, f.split("/").pop()));
+    app.child = spawn("hl", ["check.hl"], { cwd: app.work, env: { ...process.env, APPDATA: app.work, WEBVIEW2_USER_DATA_FOLDER: join(app.work, "webview"), ...env } });
+    App.all.add(app);
+    for (const s of [app.child.stdout, app.child.stderr]) s.on("data", d => app.log += d);
+    app.child.once("exit", (code, signal) => app.ended = `${signal ?? code}`);
+    const file = join(app.work, "drive.json");
+    await until("the app starts", () => app.ended || existsSync(file), 20000);
+    await sleep(150);
+    app.alive();
+    app.link = await connect(file);
+    return app;
+  }
+
+  alive() { if (this.ended) throw new Error(`the app ended (${this.ended}): ${this.log.slice(-600)}`); }
+  send(cmd, args = {}) { return this.link.send(cmd, args); }
+  state(args = {}) { return this.send("state", args); }
+  async up(args = {}) { await until("the web view starts", async () => (await this.state(args)).up, 15000); }
+
+  /** What a JavaScript expression gives in the page. */
+  async ask(js, args = {}) {
+    await this.state({ ...args, ask: js });
+    return until("an answer to " + js, async () => { const { answer } = await this.state(args); return answer == null ? null : { answer }; }, 3000).then(a => a.answer);
+  }
+
+  async colours(points) { return (await look(this.child.pid, points)).pixels; }
+  async colour(x, y) { return (await this.colours([[x, y]]))[0]; }
+  async green(x, y, what) { await until(`${what} is green`, async () => { const c = await this.colour(x, y); return c === GREEN || Promise.reject(new Error(c)); }); }
+  async notGreen(x, y, what) { await until(`${what} isn't green`, async () => (await this.colour(x, y)) !== GREEN); }
+  async natives() { return (await look(this.child.pid)).windows.filter(w => w.class === "webview_widget"); }
+  async rect(target) { return this.send("find", { target }); }
+
+  /** The native view is exactly where the component is, and the page shows in it. */
+  async placed(target = "#wv") {
+    await until("the native view is where the component is", async () => {
+      const r = await this.rect(target);
+      const at = (await this.natives()).filter(w => w.visible).map(w => [w.x, w.y, w.w, w.h]);
+      const near = at.some(n => [r.x, r.y, r.w, r.h].every((v, i) => Math.abs(v - n[i]) <= 1));
+      return near || Promise.reject(new Error(`${JSON.stringify(at)}, the component at ${[r.x, r.y, r.w, r.h]}`));
+    });
+    const r = await this.rect(target);
+    await this.green(r.x + r.w / 2, r.y + r.h - 20, "the page");
+  }
+
+  /** What `text` is in shows over the page, which shows beside it; answers where it was. */
+  async over(text) {
+    const r = await until(text + " is there", () => this.rect("text:" + text));
+    const at = [r.x + 3, r.y + r.h / 2];
+    await this.notGreen(...at, text);
+    return at;
+  }
+  /** No hole is left, and the page shows where something was. */
+  async clear(at) {
+    await until("no hole is left", async () => { const { holes } = await this.state(); return holes.length === 0 || Promise.reject(new Error(holes.join(" "))); });
+    if (at) await this.green(...at, "its place");
+  }
+  async click(target) { await until(target + " is there", () => this.rect(target)); await sleep(150); await this.send("click", { target }); await sleep(200); }
+  async escape() { await this.send("key", { name: "Escape" }); await sleep(250); }
+  async picture(tag = "") { if (shots) await look(this.child.pid, [], join(shots, this.name.replace(/\W+/g, "-") + tag + ".png")); }
+
+  close() { App.all.delete(this); this.child.kill(); }
+}
+
+// ---- the steps ----
+
+const steps = [];
+const step = (name, env, run) => steps.push({ name, env: { CHECK_URL: base + "green", ...env }, run });
+
+step("shows", {}, async app => { await app.up(); await app.placed(); await app.picture(); });
+
+async function dropdown(app, tag = "") {
+  await app.click("#pick");
+  const at = await app.over("Three");
+  await app.green(at[0] + 300, at[1], "the page beside it");
+  await app.picture(tag);
+  await app.escape();
+  await app.clear(at);
+}
+step("dropdown", {}, async app => { await app.up(); await app.placed(); await dropdown(app); });
+
+step("menu", {}, async app => {
+  await app.up(); await app.placed();
+  await app.click("text:File");
+  const at = await app.over("Close it");
+  await app.green(at[0] + 300, at[1], "the page beside it");
+  await app.picture();
+  await app.click("text:Save");
+  await app.clear(at);
+});
+
+step("tip", {}, async app => {
+  await app.up(); await app.placed();
+  await app.state({ tip: true });
+  const at = await app.over("A tip that is long enough");
+  await app.green(at[0] + 400, at[1], "the page beside it");
+  await app.picture();
+  await app.state({ tip: false });
+  await app.clear(at);
+});
+
+/** The page beside a dialog: dimmed by what covers it, not gone. */
+async function dimmed(app) {
+  const r = await app.rect("#wv");
+  await until("the page is dimmed", async () => { const c = await app.colour(r.x + 15, r.y + r.h - 30); const [, red, green] = /#(..)(..)/.exec(c).map(v => parseInt(v, 16)); return (c !== GREEN && green > red + 20) || Promise.reject(new Error(c)); });
+}
+step("dialog", {}, async app => {
+  await app.up(); await app.placed();
+  await app.click("#dialog");
+  const at = await app.over("A dialog");
+  await dimmed(app);
+  await app.picture();
+  await app.click("text:Close");
+  await app.clear(at);
+  await app.placed();
+});
+
+step("stacked", {}, async app => {
+  await app.up(); await app.placed();
+  await app.click("#dialog");
+  await app.over("A dialog");
+  await app.click("#pick2");
+  const six = await app.over("Six");
+  await app.picture();
+  await app.click("text:Five");
+  await until("the list has closed", async () => !(await app.rect("text:Six").then(() => true, () => false)));
+  const at = await app.over("A dialog");
+  await app.click("text:Close");
+  await app.clear(at);
+  await app.green(...six, "where the list was");
+  await app.placed();
+});
+
+step("in a dialog", {}, async app => {
+  await app.up(); await app.placed();
+  await app.click("#inDialog");
+  await app.up({ inner: true });
+  await app.placed("#inner");
+  equal((await app.state({ inner: true })).holes, [], "holes in the page in the dialog");
+  await app.picture();
+  await app.click("text:Close");
+  await until("its native view has gone", async () => (await app.natives()).length === 1);
+  await app.clear();
+  await app.placed();
+});
+
+step("overlay", {}, async app => {
+  await app.up(); await app.placed();
+  await app.state({ overlay: true });
+  const r = await app.rect("#panel");
+  await until("the panel is blue", async () => (await app.colour(r.x + 40, r.y + 40)) === "#0000ff");
+  await app.green(r.x + 200, r.y + 40, "the page beside it");
+  await app.state({ overlay: false });
+  await app.clear([r.x + 40, r.y + 40]);
+});
+
+step("moves", {}, async app => {
+  await app.up(); await app.placed();
+  const before = await app.rect("#wv");
+  await app.click("#shift");
+  await until("the component moves", async () => (await app.rect("#wv")).y > before.y + 30);
+  await app.placed();
+  await app.send("resize", { w: 700, h: 500 });
+  await app.placed();
+  await dropdown(app);
+});
+
+step("scale", { CHECK_SCALE: "1.5" }, async app => {
+  await app.up(); await app.placed(); await app.picture(); await dropdown(app, "-list");
+  if (!(await app.state({ scale: 1 })).scaled) return; // this HaxeUI takes its scale only at the start
+  await app.placed(); await dropdown(app);
+  await app.click("#pick");
+  await app.over("Three");
+  await app.state({ scale: 1.5 });
+  await app.placed();
+  await app.escape();
+  await app.clear();
+  await dropdown(app);
+});
+
+step("hidden", {}, async app => {
+  const none = () => until("no native view shows", async () => (await app.natives()).every(w => !w.visible));
+  await app.up(); await app.placed();
+  await app.state({ hide: true });
+  await none();
+  await app.click("#shift");
+  await sleep(500);
+  await none();
+  await app.state({ show: true });
+  await app.placed();
+});
+
+step("removed", {}, async app => {
+  await app.up(); await app.placed();
+  await app.state({ remove: true });
+  await until("no native view is left", async () => (await app.natives()).length === 0);
+});
+step("gone early", { CHECK_EARLY: "1" }, async app => {
+  await sleep(3000);
+  equal((await app.natives()).length, 0, "native views");
+  equal((await app.state()).up, false, "up");
+});
+
+/** A page the guard holds: it tried `what`, and is still the first page. */
+const held = (name, url, what) => step("guard: " + name, { CHECK_GUARD: "1", CHECK_URL: base + url }, async app => {
+  await app.up();
+  await until("the guard hears of it", async () => { const { seen } = await app.state(); return seen.includes(what) || Promise.reject(new Error(seen.join(", "))); });
+  await sleep(1000);
+  equal(await app.ask("document.title + ' ' + location.pathname"), "start /" + url, "the page");
+  const windows = (await look(app.child.pid)).windows;
+  equal(windows.filter(w => !w.child).length, 1, "windows");
+  equal(windows.filter(w => w.class === "webview_widget").length, 1, "web views");
+});
+held("a script goes elsewhere", "nav", "navigation " + base + "second");
+held("a refresh", "refresh", "navigation " + base + "second");
+held("a form", "form", "navigation " + base + "second");
+held("a link to a file", "filelink", "navigation " + base + "file");
+held("a script's download", "filescript", "download x.bin");
+held("a new window", "popup", "window " + base + "second");
+for (const url of ["nav", "form"]) step(`no guard: ${url} gets through`, { CHECK_URL: base + url }, async app => {
+  await app.up();
+  await until("the second page", async () => (await app.ask("document.title")) === "second");
+});
+
+step("permission refused", { CHECK_URL: base + "location" }, async app => {
+  await app.up();
+  await until("the answer", async () => { const t = await app.ask("document.title"); return t === "refused 1" || Promise.reject(new Error(t)); });
+});
+step("permission left to the user", { CHECK_URL: base + "location", CHECK_DENY: "0" }, async app => {
+  await app.up();
+  await sleep(4000);
+  equal(await app.ask("document.title"), "waiting", "the title");
+});
+
+step("guard fails", { CHECK_GUARD: "1", CHECK_FAIL: "1", CHECK_URL: base + "green?failed" }, async app => {
+  await until("it says so", async () => (await app.state()).failed, 15000);
+  await sleep(2000);
+  equal(asked.filter(u => u.includes("failed")), [], "requests for the page");
+});
+
+const profile = join(temp, "profile");
+step("profile", { CHECK_PROFILE: profile }, async app => {
+  await app.up(); await app.placed();
+  if (!existsSync(profile) || readdirSync(profile).length === 0) throw new Error("nothing in the profile's folder");
+  equal((await app.state()).profile, join(app.work, "webview"), "the variable afterwards");
+});
+
+step("link", { CHECK_LINKS: "1", CHECK_URL: base + "link" }, async app => {
+  await app.up();
+  await until("the link is handed over", async () => (await app.state()).links.length > 0);
+  await sleep(500);
+  equal((await app.state()).links, ["https://example.com/a?b=1"], "links");
+  equal(await app.ask("location.pathname"), "/link", "the page");
+});
+
+const HTML = "<p>{{yes}} ${1+1} <b>bold</b> &amp; Café ✓</p>";
+step("markup", { CHECK_URL: undefined, CHECK_HTML: `<html><head>${style}</head><body>${HTML}</body></html>` }, async app => {
+  await app.up(); await app.placed();
+  equal(await app.ask("document.body.innerHTML"), HTML, "the page's markup");
+});
+
+// ---- the run ----
+
+const only = option("only");
+const todo = steps.filter(s => !only || s.name.includes(only));
+const results = new Map(), known = new Set(); // known: what this branch's web view never did (CheckMain.KNOWN)
+const started = Date.now();
+await Promise.all([0, 1, 2, 3].map(async () => {
+  for (let s; (s = todo.shift());) {
+    let app = null;
+    const env = Object.fromEntries(Object.entries(s.env).filter(([, v]) => v !== undefined));
+    try {
+      app = await App.open(s.name, env);
+      await s.run(app);
+      app.alive();
+      results.set(s, (await app.state()).known.includes(s.name) ? "it passes now: take it out of CheckMain.KNOWN" : null);
+    } catch (e) {
+      if (app && !app.ended && (await app.state().catch(() => null))?.known.includes(s.name)) known.add(s);
+      results.set(s, e.message);
+      if (app) await app.picture("-FAILED").catch(() => {});
+    }
+    app?.close();
+  }
+}));
+let failed = 0;
+for (const s of steps) if (results.has(s)) {
+  const why = results.get(s);
+  if (why !== null && !known.has(s)) failed++;
+  console.log(known.has(s) ? `known   ${s.name}: ${why}` : why === null ? "ok      " + s.name : `FAILED  ${s.name}: ${why}`);
+}
+if (results.size === 0) failed++;
+console.log(`${failed ? failed + " FAILED" : "all ok"} (${results.size} steps, ${known.size} known not to work, ${Math.round((Date.now() - started) / 1000)} s)`);
+for (const app of App.all) app.close();
+looker.kill();
+await sleep(1500); // the browser processes let go of their folders
+try { rmSync(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 }); } catch {}
+process.exit(failed ? 1 : 0);
