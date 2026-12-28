@@ -1,7 +1,8 @@
 // Drives the web view off-screen and checks what is on the window, and what a page can't do.
-//   native/build.bat, haxe check.hxml, then: node test/check.mjs [--only <words of a step>] [--shots <folder>]
+//   native/build.bat, haxe check.hxml, then: node test/check.mjs [--only <words of a step>] [--shots <folder>] [--gpu]
 // Every step is an app of its own (test/CheckMain.hx) with its own profile in a temporary folder. The pages come from
-// a server on this computer. The window is never on a display and never takes the focus. Not checked, because it can't
+// a server on this computer. WebView2 draws in software unless --gpu is given: a graphics driver was seen to hold every
+// first picture back for 20 seconds. The window is never on a display and never takes the focus. Not checked, because it can't
 // be without the user's own things: focusWebView, which brings the window to the front, and reading the clipboard.
 import { spawn, execFileSync } from "node:child_process";
 import http from "node:http";
@@ -35,6 +36,7 @@ const PAGES = {
   filelink: page("start", `<script>location.href = "/file"</script>`),
   filescript: page("start", `<a id="a" download="x.bin" href="data:application/octet-stream,hello">x</a><script>a.click()</script>`),
   popup: page("start", `<script>window.open("/second")</script>`),
+  halves: `<!doctype html><title>start</title><style>html{background:linear-gradient(90deg, ${GREEN} 50%, #0000aa 50%)}</style>`,
   location: page("waiting", `<script>navigator.geolocation.getCurrentPosition(() => document.title = "allowed", e => document.title = "refused " + e.code)</script>`),
   link: page("start", `<a id="a" href="https://example.com/a?b=1">x</a><script>setTimeout(() => a.click(), 300)</script>`),
 };
@@ -88,13 +90,13 @@ class App {
     app.name = name;
     app.work = join(temp, name.replace(/\W+/g, "-"));
     mkdirSync(app.work);
-    for (const f of ["build/test/check.hl", "build/heaps/webview.hdll"]) cpSync(join(root, f), join(app.work, f.split("/").pop()));
-    app.child = spawn("hl", ["check.hl"], { cwd: app.work, env: { ...process.env, APPDATA: app.work, WEBVIEW2_USER_DATA_FOLDER: join(app.work, "webview"), ...env } });
+    app.child = spawn("hl", ["check.hl"], { cwd: join(root, "build/test"), env: { ...process.env, APPDATA: app.work, WEBVIEW2_USER_DATA_FOLDER: join(app.work, "webview"),
+      ...(argv.includes("--gpu") ? {} : { WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: "--disable-gpu" }), ...env } });
     App.all.add(app);
     for (const s of [app.child.stdout, app.child.stderr]) s.on("data", d => app.log += d);
     app.child.once("exit", (code, signal) => app.ended = `${signal ?? code}`);
     const file = join(app.work, "drive.json");
-    await until("the app starts", () => app.ended || existsSync(file), 20000);
+    await until("the app starts", () => app.ended || existsSync(file), 60000); // a busy virus scanner can hold a program back
     await sleep(150);
     app.alive();
     app.link = await connect(file);
@@ -152,6 +154,7 @@ class App {
 
 // ---- the steps ----
 
+cpSync(join(root, "build/heaps/webview.hdll"), join(root, "build/test/webview.hdll"));
 const steps = [];
 const step = (name, env, run) => steps.push({ name, env: { CHECK_URL: base + "green", ...env }, run });
 
@@ -276,6 +279,39 @@ step("scale", { CHECK_SCALE: "1.5" }, async app => {
   await dropdown(app);
 });
 
+step("scale under a dialog", { CHECK_URL: base + "halves" }, async app => {
+  await app.up();
+  await app.state({ fill: true });
+  await app.green(200, 600, "the page's left half", 25000);
+  await app.state({ open: true });
+  await app.over("A dialog");
+  if (!(await app.state({ scale: 1.5 })).scaled) return;
+  await sleep(500);
+  await until("the dimmed page is as big as it was", async () => { const c = await app.colour(520, 600); const [, , green, blue] = /#(..)(..)(..)/.exec(c).map(v => parseInt(v, 16)); return blue > green || Promise.reject(new Error(c)); });
+});
+
+step("a hole's edge", { CHECK_SCALE: "1.5" }, async app => {
+  await app.up(); await app.placed();
+  await app.state({ overlay: true });
+  // The panel is 80 wide at 301, so it is drawn from 451.5 to 571.5
+  await until("the hole reaches its last pixel", async () => { const { holes } = await app.state(); const [x, , w] = holes[0].split(",").map(Number); return (x <= 451 && x + w === 572) || Promise.reject(new Error(holes.join(" "))); });
+});
+
+/** What holds the web view goes and comes back: `out` and `back` are what `state` is asked for. */
+const away = (name, out, back) => step(name, {}, async app => {
+  const shown = async () => (await app.natives()).filter(w => w.visible).length;
+  await app.up(); await app.placed();
+  await app.state(out);
+  await until("no native view shows", async () => (await shown()) === 0);
+  await app.state({ restart: true }); // as when WebView2 only starts now
+  await sleep(1500);
+  equal(await shown(), 0, "native views that show");
+  await app.state(back);
+  await app.up(); await app.placed();
+});
+away("taken out and kept", { keep: false }, { keep: true });
+away("in a hidden page", { page: false }, { page: true });
+
 step("hidden", {}, async app => {
   const none = () => until("no native view shows", async () => (await app.natives()).every(w => !w.visible));
   await app.up(); await app.placed();
@@ -297,6 +333,7 @@ step("gone early", { CHECK_EARLY: "1" }, async app => {
   await sleep(3000);
   equal((await app.natives()).length, 0, "native views");
   equal((await app.state()).up, false, "up");
+  await app.state({ ask: "document.title", early: true }); // nothing happens, and nothing breaks
 });
 
 /** A page the guard holds: it tried `what`, and is still the first page. */
@@ -363,7 +400,7 @@ const only = option("only");
 const todo = steps.filter(s => !only || s.name.includes(only));
 const results = new Map(), known = new Set(); // known: what this branch's web view never did (CheckMain.KNOWN)
 const started = Date.now();
-await Promise.all([0, 1, 2, 3, 4, 5].map(async () => {
+await Promise.all([0, 1, 2, 3].map(async () => {
   for (let s; (s = todo.shift());) {
     let app = null;
     const env = Object.fromEntries(Object.entries(s.env).filter(([, v]) => v !== undefined));

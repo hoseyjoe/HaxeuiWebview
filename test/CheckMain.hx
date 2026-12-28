@@ -25,10 +25,10 @@ import haxe.ui.tooltips.ToolTipManager;
 @:xml('
 <absolute width="100%" height="100%">
     <vbox width="100%" height="100%">
-        <menubar width="100%">
+        <menubar id="menus" width="100%">
             <menu id="file" text="File"><menu-item text="New"/><menu-item text="Open"/><menu-item text="Save"/><menu-item text="Close it"/></menu>
         </menubar>
-        <hbox>
+        <hbox id="bar">
             <button id="dialog" text="Dialog"/>
             <dropdown id="pick" text="Pick"><data><item text="One"/><item text="Two"/><item text="Three"/></data></dropdown>
             <button id="inDialog" text="In a dialog"/>
@@ -37,15 +37,16 @@ import haxe.ui.tooltips.ToolTipManager;
         <box id="spacer" width="50" height="60" hidden="true"/>
         <box id="place" width="100%" height="100%"/>
     </vbox>
-    <box id="panel" left="300" top="300" width="80" height="80" style="background-color: #0000ff;" hidden="true"/>
+    <box id="panel" left="301" top="300" width="80" height="80" style="background-color: #0000ff;" hidden="true"/>
 </absolute>')
 class CheckMain extends Absolute {
     /** Whether Toolkit.scale may change while the app runs. */
     static inline var SCALES_LIVE = false;
 
-    /** Steps of test/check.mjs that this branch's web view fails: it cuts itself away under its own dialog, and
-        still starts when it was removed before it was ready. No app here does either. */
-    public static final KNOWN = ["in a dialog", "gone early"];
+    /** Steps of test/check.mjs that this branch's web view fails: it cuts itself away under its own dialog, still
+        starts when it was removed before it was ready, and shows on when what it is in is hidden or taken out: an app
+        has to call hideWebView then. */
+    public static final KNOWN = ["in a dialog", "gone early", "taken out and kept", "in a hidden page"];
 
     public final outer:HaxeWebview;
     public var inner:HaxeWebview = null;
@@ -64,7 +65,7 @@ class CheckMain extends Absolute {
             if (Sys.getEnv("CHECK_EARLY") == "1") check.takeOut();
             app.start();
             var scene:h2d.Scene = cast Screen.instance.root;
-            drive.Start.start(new CheckHost(check), [new drive.haxeui.Targets(scene)], scene, hxd.Window.getInstance(), Sys.getCwd());
+            drive.Start.start(new CheckHost(check), [new drive.haxeui.Targets(scene)], scene, hxd.Window.getInstance(), Sys.getEnv("APPDATA"));
         });
     }
 
@@ -164,10 +165,21 @@ private class CheckHost implements drive.IDriveHost {
         if (args.tip != null) check.tip(args.tip);
         if (args.notify != null) check.notify(args.notify);
         if (args.overlay != null) check.overlay(args.overlay);
+        if (args.keep == false) check.place.removeComponent(check.outer, false);
+        if (args.keep == true) check.place.addComponent(check.outer);
+        if (args.page != null) check.place.hidden = !args.page;
+        if (args.fill == true) check.menus.hidden = check.bar.hidden = true;
+        if (args.open == true) @:privateAccess check.openDialog("A dialog", new DropDown());
+        if (args.restart == true) {
+            v.webview.destroy();
+            v.webview = null;
+            v.frameEvent.stop();
+            v.startWebView(0);
+        }
         var scaled = args.scale == null ? null : check.scaleTo(args.scale);
         if (args.ask != null) {
             check.answer = null;
-            if (v.webview != null) v.getPageObject(args.ask, a -> check.answer = a);
+            if (v.webview != null || args.early == true) v.getPageObject(args.ask, a -> check.answer = a);
         }
         return {
             up: v.webview != null, failed: v.guardFailed, seen: check.seen, links: check.links, answer: check.answer,

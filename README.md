@@ -31,7 +31,11 @@ in `HaxeWebview.overlays`.
 
 They need Node, PowerShell 7 and the heaps-drive haxelib. `check.mjs` runs small apps with their windows off-screen and
 pages from this computer, and takes one to two minutes. `--only <words>` runs some of the steps and `--shots <folder>`
-keeps pictures. Steps the component is known not to pass are listed in `CheckMain.KNOWN`.
+keeps pictures. Steps the component is known not to pass are listed in `CheckMain.KNOWN`. WebView2 draws in software there;
+`--gpu` lets it use the graphics card, whose driver can hold the first picture back for many seconds.
+
+The native view does not go with what it is in: when that is hidden, or taken out without being destroyed, call
+`hideWebView`, or the page stays on screen. (On the `haxeui3` branch it goes by itself.)
 
 ## What the guard doesn't do
 
