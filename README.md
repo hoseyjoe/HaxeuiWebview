@@ -16,6 +16,9 @@ that uses the component needs that file beside it. `heaps-hl.hxml` and `html5.hx
 An app adds `src` to its class path **before** its own, because the demo's `Main` and `MainView` are in there too and
 Haxe takes the last one it finds.
 
+On this branch HaxeUI 3 comes by class path from `D:\_github\haxeui3-core\joepass-port` (`haxeui3*.hxml`), and the
+component's tag is `<haxewebview>`.
+
 ## Popups over a page
 
 The native view is a window of its own, over everything HaxeUI draws. Where a popup covers it, a hole is cut in it, and
@@ -32,6 +35,9 @@ in `HaxeWebview.overlays`.
 They need Node, PowerShell 7 and the heaps-drive haxelib. `check.mjs` runs small apps with their windows off-screen and
 pages from this computer, and takes one to two minutes. `--only <words>` runs some of the steps and `--shots <folder>`
 keeps pictures. Steps the component is known not to pass are listed in `CheckMain.KNOWN`.
+
+The browser build is looked at by hand: `haxe check-html5.hxml`, serve this folder on localhost and open
+`test/check-web.html`.
 
 ## What the guard doesn't do
 
