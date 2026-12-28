@@ -374,7 +374,10 @@ class HaxeWebview extends Box {
 
         private function createEmbeddedWebView():Void {
             #if (cpp || hl)
+            var parent = host.findParentWindow();
             #if hl
+            // No window of this app's yet. Without a parent, webview.h would open a window of its own.
+            if (parent == null) return;
             // WebView2 reads the folder when the webview makes its environment, inside new WebView
             var previousFolder:String = null;
             if (userDataFolder != null) {
@@ -387,7 +390,7 @@ class HaxeWebview extends Box {
                 }
             }
             #end
-            webview = new WebView(devTools, host.findParentWindow());
+            webview = new WebView(devTools, parent);
             #if hl
             if (userDataFolder != null) try Sys.putEnv(USER_DATA_FOLDER, previousFolder) catch (e:Dynamic) {}
             #end

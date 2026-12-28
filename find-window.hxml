@@ -1,0 +1,9 @@
+# test/find-window.mjs: which window the native code takes. Build the library first (native/build.bat).
+-cp src
+-cp test
+-main FindWindow
+-lib heaps
+-lib hlsdl
+-lib heaps-drive
+-D drive
+-hl build/test/find-window.hl

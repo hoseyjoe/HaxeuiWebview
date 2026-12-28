@@ -324,19 +324,25 @@ DEFINE_PRIM(_BOOL, is_open, _NO_ARG);
 // NativeHostWindows (HL side of webview/host/NativeHostWindows.hx)
 // -----------------------------------------------------------------------
 
-// Heaps doesn't hand out its HWND, so take this process's visible, unowned
-// top-level window (skips the hidden IME / message windows every GUI thread has)
+// Heaps doesn't hand out its HWND, so take this process's visible top-level window: one without
+// an owner first (which skips dialogs), else one whose owner is not shown: SDL gives a utility
+// window, as an app driven off-screen has, a hidden owner to keep it off the taskbar. NULL when
+// there is none: never another program's window, and the caller makes no webview then.
 HL_PRIM void* HL_NAME(host_find_parent_window)()
 {
     DWORD pid = GetCurrentProcessId();
+    HWND owned = NULL;
     for (HWND h = GetTopWindow(NULL); h != NULL; h = GetWindow(h, GW_HWNDNEXT))
     {
-        if (GetParent(h) != NULL || GetWindow(h, GW_OWNER) != NULL || !IsWindowVisible(h)) continue;
+        if (!IsWindowVisible(h)) continue;
         DWORD p = 0;
         GetWindowThreadProcessId(h, &p);
-        if (p == pid) return h;
+        if (p != pid) continue;
+        HWND owner = GetWindow(h, GW_OWNER);
+        if (owner == NULL) return h;
+        if (owned == NULL && !IsWindowVisible(owner)) owned = h;
     }
-    return GetForegroundWindow();
+    return owned;
 }
 DEFINE_PRIM(_WEBVIEW, host_find_parent_window, _NO_ARG);
 
