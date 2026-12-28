@@ -9,5 +9,6 @@
 -lib haxeui-heaps
 -lib heaps-drive
 -D drive
+-D resourcesPath=assets
 -D windowSize=900x700
 -hl build/test/check.hl
