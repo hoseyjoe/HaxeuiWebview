@@ -114,7 +114,7 @@ class App {
 
   async colours(points) { return (await look(this.child.pid, points)).pixels; }
   async colour(x, y) { return (await this.colours([[x, y]]))[0]; }
-  async green(x, y, what) { await until(`${what} is green`, async () => { const c = await this.colour(x, y); return c === GREEN || Promise.reject(new Error(c)); }); }
+  async green(x, y, what, ms) { await until(`${what} is green`, async () => { const c = await this.colour(x, y); return c === GREEN || Promise.reject(new Error(c)); }, ms); }
   async notGreen(x, y, what) { await until(`${what} isn't green`, async () => (await this.colour(x, y)) !== GREEN); }
   async natives() { return (await look(this.child.pid)).windows.filter(w => w.class === "webview_widget"); }
   async rect(target) { return this.send("find", { target }); }
@@ -128,7 +128,7 @@ class App {
       return near || Promise.reject(new Error(`${JSON.stringify(at)}, the component at ${[r.x, r.y, r.w, r.h]}`));
     });
     const r = await this.rect(target);
-    await this.green(r.x + r.w / 2, r.y + r.h - 20, "the page");
+    await this.green(r.x + r.w / 2, r.y + r.h - 20, "the page", 25000); // WebView2 can take seconds over its first picture
   }
 
   /** What `text` is in shows over the page, which shows beside it; answers where it was. */
