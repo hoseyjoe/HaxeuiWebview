@@ -7,6 +7,7 @@ import haxe.ui.core.Screen;
 import haxe.ui.components.DropDown;
 import haxe.ui.components.Label;
 import haxe.ui.data.ArrayDataSource;
+import haxe.ui.notifications.NotificationManager;
 import haxe.ui.tooltips.ToolTipManager;
 
 /**
@@ -128,6 +129,11 @@ class CheckMain extends Absolute {
         else ToolTipManager.instance.hideCurrentToolTip();
     }
 
+    public function notify(on:Bool):Void {
+        if (on) NotificationManager.instance.addNotification({title: "Note", body: "A notification", expiryMs: -1});
+        else NotificationManager.instance.clearNotifications();
+    }
+
     public function overlay(on:Bool):Void {
         panel.hidden = !on;
         HaxeWebview.overlays = on ? [panel] : [];
@@ -156,6 +162,7 @@ private class CheckHost implements drive.IDriveHost {
         if (args.hide == true) v.hideWebView();
         if (args.show == true) v.showWebView();
         if (args.tip != null) check.tip(args.tip);
+        if (args.notify != null) check.notify(args.notify);
         if (args.overlay != null) check.overlay(args.overlay);
         var scaled = args.scale == null ? null : check.scaleTo(args.scale);
         if (args.ask != null) {
