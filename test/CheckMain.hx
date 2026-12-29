@@ -18,6 +18,7 @@ import haxe.ui.tooltips.ToolTipManager;
  *   CHECK_FAIL=1              the guard says it could not be installed
  *   CHECK_PROFILE             userDataFolder
  *   CHECK_LINKS=1             a clicked link is noted instead of followed
+ *   CHECK_MESSAGES=1          the page has notifyHost, and what it says is in the log
  *   CHECK_SCALE               Toolkit.scale from the start
  *   CHECK_EARLY=1             the web view is removed in the frame it was added
  * The same file is on both branches of this repository, with other HaxeUI calls: test/check.mjs is the same on both.
@@ -53,6 +54,7 @@ class CheckMain extends Absolute {
     public final seen:Array<String> = [];
     public final links:Array<String> = [];
     public var answer:String = null;
+    public var answers:Int = 0;
 
     static function main() {
         drive.heaps.OffScreen.install();
@@ -105,7 +107,7 @@ class CheckMain extends Absolute {
         var v = new HaxeWebview();
         v.id = id;
         v.percentWidth = v.percentHeight = 100;
-        v.notifyHost = false;
+        v.notifyHost = Sys.getEnv("CHECK_MESSAGES") == "1";
         v.denyPermissions = Sys.getEnv("CHECK_DENY") != "0";
         v.forceGuardFailure = Sys.getEnv("CHECK_FAIL") == "1";
         v.userDataFolder = Sys.getEnv("CHECK_PROFILE");
@@ -177,12 +179,13 @@ private class CheckHost implements drive.IDriveHost {
             v.startWebView(0);
         }
         var scaled = args.scale == null ? null : check.scaleTo(args.scale);
+        if (args.listen == true) v.registerJsNotification(message -> check.seen.push("message " + message));
         if (args.ask != null) {
             check.answer = null;
-            if (v.webview != null || args.early == true) v.getPageObject(args.ask, a -> check.answer = a);
+            if (v.webview != null || args.early == true) v.getPageObject(args.ask, a -> { check.answer = a; check.answers++; });
         }
         return {
-            up: v.webview != null, failed: v.guardFailed, seen: check.seen, links: check.links, answer: check.answer,
+            up: v.webview != null, failed: v.guardFailed, seen: check.seen, links: check.links, answer: check.answer, answers: check.answers,
             rect: v.lastRectKey, holes: v.lastClipKey.split("|").slice(1), scaled: scaled, known: CheckMain.KNOWN,
             profile: Sys.getEnv("WEBVIEW2_USER_DATA_FOLDER")
         };

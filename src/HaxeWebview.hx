@@ -205,10 +205,11 @@ class HaxeWebview extends Box {
             
             webview.bind(tempName, (seq, req, _) -> {
                 // req is a JSON array with the value as first element
-                var value = haxe.Json.parse(req)[0];
-                callback(value);
+                var value:Dynamic = haxe.Json.parse(req)[0];
                 webview.resolve(seq, 0, '""');
                 webview.unbind(tempName);
+                // The page decides what it is
+                callback(value == null ? null : Std.string(value));
             }, null);
 
             // Call the temporary binding via bracket access to avoid any identifier edge cases
