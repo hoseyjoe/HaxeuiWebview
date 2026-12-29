@@ -1,3 +1,3 @@
 # HaxeUI 3 in a browser.
 haxeui3.hxml
--cp D:/_github/haxeui3-core/joepass-port/backends/haxeui-html5
+-cp D:/_github/haxeui3-core/core/backends/haxeui-html5

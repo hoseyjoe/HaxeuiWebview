@@ -13,13 +13,13 @@ import haxe.ui.tooltips.ToolTipManager;
  *   CHECK_URL or CHECK_HTML   the page
  *   CHECK_DENY=0              permissions are not denied
  *   CHECK_GUARD=1             only CHECK_URL may load, and what the page tries is noted in `seen`
+ *   CHECK_GUARD=refuse        not even CHECK_URL may load
  *   CHECK_FAIL=1              the guard says it could not be installed
  *   CHECK_PROFILE             userDataFolder
  *   CHECK_LINKS=1             a clicked link is noted instead of followed
  *   CHECK_MESSAGES=1          the page has notifyHost, and what it says is in the log
  *   CHECK_SCALE               Toolkit.scale from the start
  *   CHECK_EARLY=1             the web view is removed in the frame it was added
- * The same file is on both branches of this repository, with other HaxeUI calls: test/check.mjs is the same on both.
  */
 @:xml('
 <absolute width="100%" height="100%">
@@ -113,6 +113,13 @@ class CheckMain extends Absolute {
             v.onNewWindow = (uri, _) -> seen.push("window " + uri);
             v.onDownload = (_, name) -> seen.push("download " + name);
         }
+        if (Sys.getEnv("CHECK_GUARD") == "refuse") {
+            v.onNavigationStarting = (uri, _, _) -> {
+                seen.push("asked " + uri);
+                return false;
+            };
+            v.onNavigationCompleted = (uri, ok) -> seen.push((ok ? "loaded " : "failed ") + uri);
+        }
         if (Sys.getEnv("CHECK_LINKS") == "1") v.onLinkClicked = link -> links.push(link);
         if (url != null) v.url = url else v.html = Sys.getEnv("CHECK_HTML");
         return v;
@@ -152,7 +159,8 @@ private class CheckHost implements drive.IDriveHost {
         return null;
 
     /** Does what `args` says, then tells how things stand. `ask` is JavaScript; its answer comes in a later `state`. */
-    @:access(HaxeWebview)
+    @:access(haxe.ui.components.WebView)
+    @:access(haxe.ui.backend.WebViewFollower)
     public function state(args:Dynamic):Dynamic {
         var v = args.inner == true ? check.inner : check.outer;
         if (args.remove == true) check.takeOut();
@@ -167,20 +175,18 @@ private class CheckHost implements drive.IDriveHost {
         if (args.fill == true) check.menus.hidden = check.bar.hidden = true;
         if (args.open == true) @:privateAccess check.openDialog("A dialog", new DropDown());
         if (args.restart == true) {
-            v.webview.destroy();
-            v.webview = null;
-            v.frameEvent.stop();
-            v.startWebView(0);
+            v.letGo();
+            v.askToStart();
         }
         var scaled = args.scale == null ? null : check.scaleTo(args.scale);
         if (args.listen == true) v.registerJsNotification(message -> check.seen.push("message " + message));
         if (args.ask != null) {
             check.answer = null;
-            if (v.webview != null || args.early == true) v.getPageObject(args.ask, a -> { check.answer = a; check.answers++; });
+            if (v.state == Ready || args.early == true) v.getPageObject(args.ask, a -> { check.answer = a; check.answers++; });
         }
         return {
-            up: v.webview != null, failed: v.guardFailed, seen: check.seen, links: check.links, answer: check.answer, answers: check.answers,
-            rect: v.lastRectKey, holes: v.lastClipKey.split("|").slice(1), scaled: scaled, known: CheckMain.KNOWN,
+            up: v.state == Ready, failed: v.guardFailed, seen: check.seen, links: check.links, answer: check.answer, answers: check.answers,
+            holes: v.follower == null || v.follower.holes == "" ? [] : v.follower.holes.split(" "), scaled: scaled, known: CheckMain.KNOWN,
             profile: Sys.getEnv("WEBVIEW2_USER_DATA_FOLDER")
         };
     }

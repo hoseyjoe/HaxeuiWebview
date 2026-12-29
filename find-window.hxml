@@ -2,8 +2,7 @@
 -cp src
 -cp test
 -main FindWindow
--lib heaps
--lib hlsdl
+haxeui3-heaps.hxml
 -lib heaps-drive
 -D drive
 -D resourcesPath=assets

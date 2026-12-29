@@ -1,5 +1,5 @@
 # HaxeUI 3 drawn by Heaps.
 haxeui3.hxml
--cp D:/_github/haxeui3-core/joepass-port/backends/haxeui-heaps
+-cp D:/_github/haxeui3-core/core/backends/haxeui-heaps
 -lib heaps
 -lib hlsdl

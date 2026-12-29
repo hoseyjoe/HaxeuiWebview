@@ -1,23 +1,30 @@
 # HaxeWebview
 
-A web page as a HaxeUI component: WebView2 on Windows (HashLink with Heaps), an iframe in a browser. What it can do is
-described in `src/HaxeWebview.hx`.
+A web page as a HaxeUI component: WebView2 on Windows (HashLink with Heaps), an iframe in a browser.
 
-There are two branches, with the same `native/` and `src/webview/`:
+There are two branches:
 
-- `main`: HaxeUI 1.7. MDWeb uses it. It also has the NME, OpenFL and hxWidgets builds.
-- `haxeui3`: HaxeUI 3, for HashLink and browsers. HaxeuiGmail uses it.
+- `main`: HaxeUI 1.7, with a web view of its own. It also has the NME, OpenFL and hxWidgets builds.
+- `haxeui3`: HaxeUI 3. MDWeb, HaxeuiGmail and the mail client's `haxeui3` branch use it.
+
+On this branch `HaxeWebview` is HaxeUI 3's own `WebView` (`haxe.ui.components.WebView`, tag `<webview>`) under the names
+the apps written for this component know. What it can do is described there; `src/HaxeWebview.hx` says where it differs.
+A new app needs nothing from here: it can use `<webview>`.
 
 ## Building
 
-`native\build.bat` makes `build\heaps\webview.hdll` (needs Visual Studio's C++ tools and the HxWebView haxelib). A program
-that uses the component needs that file beside it. `heaps-hl.hxml` and `html5.hxml` build the demo in `src/Main.hx`.
+`native\build.bat` builds HaxeUI 3's `webview.hdll` and puts it in `build\heaps`, where the apps take it from (needs Visual
+Studio's C++ tools and the HxWebView haxelib). A program needs that file beside it to show pages. `heaps-hl.hxml` and
+`html5.hxml` build the demo in `src/Main.hx`.
+
+HashLink/C needs `-D haxeui_webview`. A large app's `main.c` can then be too much for `cl`, which says so (C1128) and takes
+`/bigobj`.
 
 An app adds `src` to its class path **before** its own, because the demo's `Main` and `MainView` are in there too and
 Haxe takes the last one it finds.
 
-On this branch HaxeUI 3 comes by class path from `D:\_github\haxeui3-core\joepass-port` (`haxeui3*.hxml`), and the
-component's tag is `<haxewebview>`.
+HaxeUI 3 comes by class path from `D:\_github\haxeui3-core\core` (`haxeui3*.hxml` and `native\build.bat`), and the
+component's tag is `<haxewebview>`. An app has to be built with a HaxeUI 3 that has the web view too.
 
 ## Popups over a page
 
@@ -38,7 +45,7 @@ keeps pictures. Steps the component is known not to pass are listed in `CheckMai
 `--gpu` lets it use the graphics card, whose driver can hold the first picture back for many seconds.
 
 On HashLink the native view goes with the component: it is hidden while the component, or anything it is in, is hidden or
-taken out of the window, and comes back with it. `hideWebView` and `showWebView` still hide the page alone.
+taken out of the window, and comes back with it. `hideWebView` and `showWebView` set the component's `hidden`.
 
 The browser build is looked at by hand: `haxe check-html5.hxml`, serve this folder on localhost and open
 `test/check-web.html`.
