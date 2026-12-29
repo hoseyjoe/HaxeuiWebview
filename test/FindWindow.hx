@@ -13,7 +13,7 @@ class FindWindow extends hxd.App {
     }
 
     static function say():Void {
-        var window = new webview.host.NativeHostWindows().findParentWindow();
+        var window = haxe.ui.backend.heaps.WebViewNative.host_find_parent_window();
         Sys.println("window " + (window == null ? "none" : Std.string((window : Dynamic))));
     }
 

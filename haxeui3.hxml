@@ -1,5 +1,6 @@
-# HaxeUI 3, by class path (it isn't on haxelib). haxeui3-heaps.hxml and haxeui3-html5.hxml add a backend.
--cp D:/_github/haxeui3-core/joepass-port/haxeui-core
+# HaxeUI 3, by class path (it isn't on haxelib), from the checkout that has its web view. haxeui3-heaps.hxml and
+# haxeui3-html5.hxml add a backend, and native/build.bat names the same checkout.
+-cp D:/_github/haxeui3-core/core/haxeui-core
 -lib xml
 -lib promises
 -lib observable

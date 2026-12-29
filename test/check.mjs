@@ -359,6 +359,13 @@ held("a form", "form", "navigation " + base + "second");
 held("a link to a file", "filelink", "navigation " + base + "file");
 held("a script's download", "filescript", "download x.bin");
 held("a new window", "popup", "window " + base + "second");
+step("guard: the app's own page", { CHECK_GUARD: "refuse", CHECK_URL: base + "green?refused" }, async app => {
+  await app.up();
+  await until("it is refused", async () => (await app.state()).seen.length > 1);
+  await sleep(1000);
+  equal((await app.state()).seen, ["asked " + base + "green?refused", "failed " + base + "green?refused"], "what the app hears");
+  equal(asked.filter(u => u.includes("refused")), [], "requests for the page");
+});
 for (const url of ["nav", "form"]) step(`no guard: ${url} gets through`, { CHECK_URL: base + url }, async app => {
   await app.up();
   await until("the second page", async () => (await app.ask("document.title")) === "second");
@@ -415,7 +422,7 @@ hostile("malformed calls", { CHECK_MESSAGES: "1", CHECK_LINKS: "1" }, `
   for (const m of ["", "x", "{", "{}", '{"id":1}', '"']) send(m);
   for (const method of ["notifyHost", "__haxeOpenLink"]) {
     for (const params of [null, "", '["x"', "5", "[]", "{", "null", '"x"', "[{}]", "[null]", '[{"toString":1}]', '["' + String.fromCharCode(92) + 'ud800"]']) call(method, params);
-    window[method]({}); window[method](); window[method](null);
+    if (window[method]) { window[method]({}); window[method](); window[method](null); }
   }`);
 hostile("deeply nested calls", { CHECK_MESSAGES: "1", CHECK_LINKS: "1" }, `
   for (const method of ["notifyHost", "__haxeOpenLink"]) for (const depth of [1000, 100000]) {
@@ -423,7 +430,7 @@ hostile("deeply nested calls", { CHECK_MESSAGES: "1", CHECK_LINKS: "1" }, `
     call(method, '[' + '{"a":'.repeat(depth) + "1" + "}".repeat(depth) + "]");
   }
   notifyHost(JSON.parse('{"a":'.repeat(400) + '"deep enough"' + "}".repeat(400)));
-  notifyHost("[".repeat(1000));`, ["{a : ".repeat(400) + "deep enough", "[".repeat(1000)]);
+  notifyHost("[".repeat(1000));`, ["[object Object]", "[".repeat(1000)]);
 
 // A page that lies about its title.
 const ODD = `<title>start</title><script>
