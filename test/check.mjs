@@ -39,6 +39,13 @@ const PAGES = {
   halves: `<!doctype html><title>start</title><style>html{background:linear-gradient(90deg, ${GREEN} 50%, #0000aa 50%)}</style>`,
   location: page("waiting", `<script>navigator.geolocation.getCurrentPosition(() => document.title = "allowed", e => document.title = "refused " + e.code)</script>`),
   link: page("start", `<a id="a" href="https://example.com/a?b=1">x</a><script>setTimeout(() => a.click(), 300)</script>`),
+  // Its calls are answered with a script, for which it is too late: the next site is there by then.
+  carrier: page("start", `<script>
+    const id = '";document.title="taken over";//';
+    const send = () => { window.chrome.webview.postMessage(JSON.stringify({ id, method: "notifyHost", params: ["1"] })); };
+    setInterval(send, 1);
+    setTimeout(() => { location.href = location.href.replace("localhost", "127.0.0.1").replace("carrier", "second"); for (let i = 0; i < 300; i++) send(); }, 300);
+  </script>`),
 };
 const asked = [];
 const server = http.createServer((q, r) => {
@@ -386,6 +393,72 @@ step("link", { CHECK_LINKS: "1", CHECK_URL: base + "link" }, async app => {
   await sleep(500);
   equal((await app.state()).links, ["https://example.com/a?b=1"], "links");
   equal(await app.ask("location.pathname"), "/link", "the page");
+});
+
+/** A page that sends what is no call of ours, then one that is: that one still arrives, and the app is still there. */
+const hostile = (name, env, script, others = []) => step("hostile: " + name, { CHECK_URL: undefined, ...env, CHECK_HTML: `<title>start</title><script>
+    const send = m => { try { window.chrome.webview.postMessage(m); } catch {} };
+    const call = (method, params) => send('{"id":"1","method":"' + method + '"' + (params == null ? "" : ',"params":' + params) + "}");
+    setTimeout(() => { ${script}; document.title = "sent"; if (window.notifyHost) notifyHost("still here"); }, 300);
+  </script>` }, async app => {
+  await app.up();
+  const heard = text => until("the app hears " + text, async () => { app.alive(); return app.log.includes("Message from JS: " + text); });
+  if (env.CHECK_MESSAGES) for (const text of ["still here", ...others]) await heard(text);
+  else await sleep(1500);
+  app.alive();
+  equal(await app.ask("document.title"), "sent", "the page's title");
+});
+const NO_TEXT = "for (const m of [{a: 1}, 5, null, undefined, true, [1]]) send(m)";
+hostile("no text", { CHECK_MESSAGES: "1" }, NO_TEXT);
+hostile("no text, and nobody listens", {}, NO_TEXT);
+hostile("malformed calls", { CHECK_MESSAGES: "1", CHECK_LINKS: "1" }, `
+  for (const m of ["", "x", "{", "{}", '{"id":1}', '"']) send(m);
+  for (const method of ["notifyHost", "__haxeOpenLink"]) {
+    for (const params of [null, "", '["x"', "5", "[]", "{", "null", '"x"', "[{}]", "[null]", '[{"toString":1}]', '["' + String.fromCharCode(92) + 'ud800"]']) call(method, params);
+    window[method]({}); window[method](); window[method](null);
+  }`);
+hostile("deeply nested calls", { CHECK_MESSAGES: "1", CHECK_LINKS: "1" }, `
+  for (const method of ["notifyHost", "__haxeOpenLink"]) for (const depth of [1000, 100000]) {
+    call(method, "[".repeat(depth) + "]".repeat(depth));
+    call(method, '[' + '{"a":'.repeat(depth) + "1" + "}".repeat(depth) + "]");
+  }
+  notifyHost(JSON.parse('{"a":'.repeat(400) + '"deep enough"' + "}".repeat(400)));
+  notifyHost("[".repeat(1000));`, ["{a : ".repeat(400) + "deep enough", "[".repeat(1000)]);
+
+// A page that lies about its title.
+const ODD = `<title>start</title><script>
+  Object.defineProperty(document, "title", { get: () => ({ a: 1 }) });
+  // What getPageObject puts into the page is called before its own call, and once more
+  setInterval(() => { for (const name of Object.getOwnPropertyNames(window)) if (name.startsWith("__getPageObject_")) {
+    window.chrome.webview.postMessage('{"id":"1","method":"' + name + '","params":{'); window[name]("again"); } }, 0);
+</script>`;
+step("hostile: what is asked is no text", { CHECK_URL: undefined, CHECK_HTML: ODD.replace(/setInterval.*?, 0\);/s, "") }, async app => {
+  await app.up();
+  equal(await app.ask("document.title"), "{a : 1}", "an object");
+  equal(await app.ask("5"), "5", "a number");
+  equal(await app.ask("'text'"), "text", "a text");
+});
+step("hostile: a page answers by itself", { CHECK_URL: undefined, CHECK_HTML: ODD }, async app => {
+  await app.up();
+  for (let i = 0; i < 20; i++) { await app.ask("'text'"); app.alive(); }
+  await sleep(500);
+  equal((await app.state()).answers, 20, "answers to 20 questions");
+});
+
+step("registered again", { CHECK_MESSAGES: "1", CHECK_URL: undefined, CHECK_HTML: "<title>start</title><script>setInterval(() => window.go && notifyHost('hello'), 50)</script>" }, async app => {
+  await app.up();
+  await app.state({ listen: true });
+  equal(await app.ask("'' + (window.go = true)"), "true", "it may go");
+  await until("the later one hears it", async () => { app.alive(); return (await app.state()).seen.includes("message hello"); });
+  equal(app.log.includes("Message from JS"), false, "the first one hears it too");
+});
+
+step("no script into the next site", { CHECK_MESSAGES: "1", CHECK_URL: base + "carrier" }, async app => {
+  await app.up();
+  const there = base.replace("localhost", "127.0.0.1") + "second";
+  await until("the next site", async () => (await app.ask("location.href")) === there);
+  await sleep(700);
+  equal(await app.ask("document.title"), "second", "its title");
 });
 
 const HTML = "<p>{{yes}} ${1+1} <b>bold</b> &amp; Café ✓</p>";

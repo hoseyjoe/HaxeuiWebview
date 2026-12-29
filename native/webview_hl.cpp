@@ -19,7 +19,14 @@
 #include <map>
 
 #include <hl.h>
+#include <WebView2.h>
+
+// webview.h takes every message of a page for text, and one that is none (postMessage({}))
+// ends the program. So what it adds to listen to them is put behind text_messages_handler.
+static ICoreWebView2WebMessageReceivedEventHandler* only_text(ICoreWebView2WebMessageReceivedEventHandler* handler);
+#define add_WebMessageReceived(handler, token) add_WebMessageReceived(only_text(handler), token)
 #include <webview.h>
+#undef add_WebMessageReceived
 
 #include <dwmapi.h>
 
@@ -64,6 +71,50 @@ static void callback_free(Callback* cb)
 
 // Keyed by webview + binding name so several webviews can bind the same JS name
 static std::map<std::pair<void*, std::string>, Callback*> g_binds;
+
+// Hands a page's messages on to webview.h's own handler, but only those that are text.
+// WebView2 holds the only reference: add_WebMessageReceived takes it, and it goes with the webview.
+class text_messages_handler : public ICoreWebView2WebMessageReceivedEventHandler
+{
+public:
+    explicit text_messages_handler(ICoreWebView2WebMessageReceivedEventHandler* inner) : m_inner(inner) { m_inner->AddRef(); }
+    virtual ~text_messages_handler() { m_inner->Release(); }
+    ULONG STDMETHODCALLTYPE AddRef() { return ++m_ref_count; }
+    ULONG STDMETHODCALLTYPE Release()
+    {
+        if (m_ref_count > 1) return --m_ref_count;
+        delete this;
+        return 0;
+    }
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, LPVOID* ppv)
+    {
+        if (!ppv) return E_POINTER;
+        if (IsEqualIID(riid, IID_IUnknown) || IsEqualIID(riid, __uuidof(ICoreWebView2WebMessageReceivedEventHandler)))
+        {
+            *ppv = static_cast<ICoreWebView2WebMessageReceivedEventHandler*>(this);
+            AddRef();
+            return S_OK;
+        }
+        *ppv = nullptr;
+        return E_NOINTERFACE;
+    }
+    HRESULT STDMETHODCALLTYPE Invoke(ICoreWebView2* sender, ICoreWebView2WebMessageReceivedEventArgs* args)
+    {
+        LPWSTR text = nullptr;
+        if (FAILED(args->TryGetWebMessageAsString(&text)) || !text) return S_OK;
+        CoTaskMemFree(text);
+        return m_inner->Invoke(sender, args);
+    }
+
+private:
+    ICoreWebView2WebMessageReceivedEventHandler* m_inner;
+    ULONG m_ref_count = 0;
+};
+
+static ICoreWebView2WebMessageReceivedEventHandler* only_text(ICoreWebView2WebMessageReceivedEventHandler* handler)
+{
+    return new text_messages_handler(handler);
+}
 
 // The Haxe callbacks of a webview's navigation guard (hx_webview_guard), rooted while its
 // handlers can run. Types are checked by DEFINE_PRIM, so hl_call can call them directly.
@@ -199,7 +250,8 @@ HL_PRIM void HL_NAME(webview_eval)(void* w, vbyte* js)
 DEFINE_PRIM(_VOID, webview_eval, _WEBVIEW _BYTES);
 
 // BindFunc on the Haxe side is (seq:hl.Bytes, req:hl.Bytes, arg:Dynamic)->Void.
-// The closure is type checked by DEFINE_PRIM, so hl_call3 can call it directly.
+// The closure is type checked by DEFINE_PRIM, so hl_call3 can call it directly. It must not
+// throw: see WebView.bind.
 HL_PRIM void HL_NAME(hx_webview_bind)(void* w, vbyte* name, vclosure* fn, vdynamic* arg)
 {
     if (!w || !name || !fn) return;
@@ -231,9 +283,13 @@ HL_PRIM void HL_NAME(webview_unbind)(void* w, vbyte* name)
 }
 DEFINE_PRIM(_VOID, webview_unbind, _WEBVIEW _BYTES);
 
+// webview.h pastes the call's number into a script, which runs in whatever page is there by then.
+// The page chose it, so only a number goes in, as webview.h's own calls have: with anything else a
+// page could run a script of its own in the next site.
 HL_PRIM void HL_NAME(webview_return)(void* w, vbyte* seq, int status, vbyte* result)
 {
-    if (!w || !seq) return;
+    if (!w || !seq || !*seq) return;
+    for (const vbyte* c = seq; *c; c++) if (*c < '0' || *c > '9') return;
     webview_return((webview_t)w, (const char*)seq, status, result ? (const char*)result : "");
 }
 DEFINE_PRIM(_VOID, webview_return, _WEBVIEW _BYTES _I32 _BYTES);

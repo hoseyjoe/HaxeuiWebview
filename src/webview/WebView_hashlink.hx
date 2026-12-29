@@ -84,6 +84,9 @@ class WebView
     public var topmost:Bool = false;
     public var shouldAllowDestroy:Bool = true; // Only used in Linux
 
+    // What bind() was given, by name
+    private var bound:Map<String, {fn:BindFunc, arg:Dynamic}> = [];
+
     /// WEBVIEW
 
     /**
@@ -131,6 +134,8 @@ class WebView
             return;
 
         Externs.webview_destroy(handle);
+        // Calls that wait (see bind) find it gone
+        handle = null;
     }
 
     /**
@@ -352,18 +357,65 @@ class WebView
      * 
      * The callback receives a sequential request id, a request string and a user-provided argument pointer.
      * 
-     * The request string is a JSON array of all the arguments passed to the JavaScript function.
+     * The request string is a JSON array of all the arguments passed to the JavaScript function, or anything
+     * else: a page can send a call without that function, with an id and arguments of its own making.
+     *
+     * The callback runs with the next turn of the main loop, on the same thread. One that fails is traced.
+     * Arguments nested deeper than MAX_NESTING are not handed over: reading them could overflow the stack,
+     * which nothing catches.
+     *
+     * A name that is bound already gets the new callback in place of the old one.
      */
     public function bind(name:String, fn:BindFunc, arg:Dynamic):Void
     {
         if (handle == null)
             return;
 
-        // Exceptions must not unwind through WebView2's COM callback, so catch them here
-        Externs.hx_webview_bind(handle, utf8(name), (seq, req, arg) ->
+        var known = bound.exists(name);
+        bound.set(name, {fn: fn, arg: arg});
+        // webview.h keeps the first function a name is given
+        if (known)
+            return;
+        // Nothing is done here that could throw: it must not get past WebView2's callback, and a `try` right
+        // in a function that native code calls ends the program in HashLink builds up to December 2026.
+        Externs.hx_webview_bind(handle, utf8(name), (seq, req, _) ->
         {
-            try fn(fromUtf8(seq), fromUtf8(req), arg) catch (e:Dynamic) trace('WebView bind "$name" threw: $e');
-        }, arg);
+            var seq = fromUtf8(seq), req = fromUtf8(req);
+            haxe.MainLoop.runInMainThread(() -> called(name, seq, req));
+        }, null);
+    }
+
+    private function called(name:String, seq:String, req:String):Void
+    {
+        var to = bound.get(name);
+        // Destroyed or unbound since
+        if (handle == null || to == null)
+            return;
+        if (isNestedTooDeep(req))
+        {
+            trace('WebView bind "$name": arguments nested too deep');
+            return;
+        }
+        try to.fn(seq, req, to.arg) catch (e:Dynamic) trace('WebView bind "$name" threw: $e');
+    }
+
+    static inline var MAX_NESTING = 500;
+
+    private static function isNestedTooDeep(json:String):Bool
+    {
+        var depth = 0, inText = false, i = 0;
+        while (i < json.length)
+        {
+            switch (StringTools.fastCodeAt(json, i++))
+            {
+                case '\\'.code if (inText): i++;
+                case '"'.code: inText = !inText;
+                case '['.code, '{'.code if (!inText): if (++depth > MAX_NESTING) return true;
+                case ']'.code, '}'.code if (!inText): depth--;
+                default:
+            }
+        }
+        return false;
     }
 
     /**
@@ -374,6 +426,7 @@ class WebView
         if (handle == null)
             return;
 
+        bound.remove(name);
         Externs.webview_unbind(handle, utf8(name));
     }
 
@@ -382,6 +435,7 @@ class WebView
      * 
      * The ID/sequence number must match the value passed to the binding handler
      * in order to respond to the call and complete the promise on the JavaScript side.
+     * One that is no number is ignored: it was not webview.h's own function that made the call.
      * 
      * A status of zero resolves the promise, and any other value rejects it.
      * 
