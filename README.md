@@ -4,8 +4,10 @@ A web page as a HaxeUI component: WebView2 on Windows (HashLink with Heaps), an 
 
 There are two branches:
 
-- `main`: HaxeUI 1.7, with a web view of its own. It also has the NME, OpenFL and hxWidgets builds.
-- `haxeui3`: HaxeUI 3. MDWeb, HaxeuiGmail and the mail client's `haxeui3` branch use it.
+- `main`: HaxeUI 3. MDWeb, HaxeuiGmail and the mail client's `haxeui3` branch use it, from the folder
+  `HaxeUIWebview-haxeui3`. The branch `haxeui3` is the same.
+- `haxeui1`: HaxeUI 1.7, with a web view of its own. It also has the NME, OpenFL and hxWidgets builds. The mail client's
+  `main` uses it, from the folder `HaxeUIWebview\main`.
 
 On this branch `HaxeWebview` is HaxeUI 3's own `WebView` (`haxe.ui.components.WebView`, tag `<webview>`) under the names
 the apps written for this component know. What it can do is described there; `src/HaxeWebview.hx` says where it differs.
