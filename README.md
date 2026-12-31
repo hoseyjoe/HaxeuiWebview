@@ -1,6 +1,6 @@
 # HaxeWebview
 
-A web page as a HaxeUI component: WebView2 on Windows (HashLink with Heaps), an iframe in a browser.
+A web page as a HaxeUI component: WebView2 on Windows and WKWebView on macOS (HashLink with Heaps), an iframe in a browser.
 
 There are two branches:
 
@@ -16,6 +16,11 @@ A new app needs nothing from here: it can use `<webview>`.
 `native\build.bat` builds HaxeUI 3's `webview.hdll` and puts it in `build\heaps`, where the apps take it from (needs Visual
 Studio's C++ tools and the HxWebView haxelib). A program needs that file beside it to show pages. `heaps-hl.hxml` and
 `html5.hxml` build the demo in `src/Main.hx`.
+
+On macOS it is `native/build.sh` and `heaps-hl-mac.hxml`, with HaxeUI 3 from the checkout `HAXEUI3_POC` beside this one
+(`HAXEUI3` names another for the script). It takes Xcode's command line tools, the `dev-0.1.0` branch of the HxWebView
+haxelib, and for `heaps` and `hlsdl` the ones HaxeUI 3 is built with: github.com/hoseyjoe/heaps, and `libs/sdl` of the
+HashLink checkout. Then `cd build/heaps && hl main.hl`. The checks below are for Windows only.
 
 HashLink/C needs `-D haxeui_webview`. A large app's `main.c` can then be too much for `cl`, which says so (C1128) and takes
 `/bigobj`.

@@ -1,0 +1,15 @@
+# The demo on Heaps, on macOS. Build the library first (native/build.sh), then: cd build/heaps && hl main.hl
+# HaxeUI 3 comes from the checkout beside this one (haxeui3.hxml names the one on Windows); Heaps and
+# hlsdl are the ones HaxeUI 3 is built with there.
+--main Main
+--class-path src
+-cp ../HAXEUI3_POC/haxeui-core
+-cp ../HAXEUI3_POC/backends/haxeui-heaps
+-lib xml
+-lib promises
+-lib observable
+-lib heaps
+-lib hlsdl
+-D haxeui3
+-D windowSize=1280x800
+--hl build/heaps/main.hl
