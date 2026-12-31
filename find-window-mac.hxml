@@ -1,0 +1,16 @@
+# find-window.hxml on macOS. Build the library first (native/build.sh).
+-cp src
+-cp test
+-main FindWindow
+-cp ../HAXEUI3_POC/haxeui-core
+-cp ../HAXEUI3_POC/backends/haxeui-heaps
+-lib xml
+-lib promises
+-lib observable
+-lib heaps
+-lib hlsdl
+-lib heaps-drive
+-D haxeui3
+-D drive
+-D resourcesPath=assets
+-hl build/test/find-window.hl

@@ -1,11 +1,13 @@
 // The native code takes a window of its own process or none: never whatever window is in front.
-//   haxe find-window.hxml && node test/find-window.mjs
+//   haxe find-window.hxml && node test/find-window.mjs   (on macOS: find-window-mac.hxml)
 // No web view is made, so a wrong answer here touches nobody's window.
 import { spawn, execFileSync } from "node:child_process";
 import { copyFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 const root = resolve(import.meta.dirname, "..");
+const mac = process.platform === "darwin";
+if (mac) execFileSync(`${root}/test/build-look.sh`, { stdio: "inherit" });
 copyFileSync(`${root}/build/heaps/webview.hdll`, `${root}/build/test/webview.hdll`);
 
 /** The process a window belongs to. */
@@ -24,6 +26,7 @@ async function find(args) {
   try {
     const window = await said;
     if (window === "none") return "none";
+    if (mac) return window.endsWith(" own") ? "its own" : "another program's"; // the app says so itself (test/look_mac.m)
     return owner(/([0-9a-f]+)$/i.exec(window)[1]) === app.pid ? "its own" : "another program's";
   } finally { app.kill(); }
 }

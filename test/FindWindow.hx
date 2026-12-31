@@ -1,6 +1,7 @@
 /**
  * Says which window the native code would put a web view in, without making one: its address, or "none".
  * With "window" as argument it opens an off-screen window of its own first. test/find-window.mjs reads it.
+ * On macOS it says after the address whether the window is its own, which no other program can tell there.
  */
 class FindWindow extends hxd.App {
     static function main() {
@@ -14,7 +15,7 @@ class FindWindow extends hxd.App {
 
     static function say():Void {
         var window = haxe.ui.backend.heaps.WebViewNative.host_find_parent_window();
-        Sys.println("window " + (window == null ? "none" : Std.string((window : Dynamic))));
+        Sys.println("window " + (window == null ? "none" : Std.string((window : Dynamic)) + (!Look.here ? "" : Look.owns(window) ? " own" : " foreign")));
     }
 
     var frames = 0;

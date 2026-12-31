@@ -20,7 +20,7 @@ Studio's C++ tools and the HxWebView haxelib). A program needs that file beside 
 On macOS it is `native/build.sh` and `heaps-hl-mac.hxml`, with HaxeUI 3 from the checkout `HAXEUI3_POC` beside this one
 (`HAXEUI3` names another for the script). It takes Xcode's command line tools, the `dev-0.1.0` branch of the HxWebView
 haxelib, and for `heaps` and `hlsdl` the ones HaxeUI 3 is built with: github.com/hoseyjoe/heaps, and `libs/sdl` of the
-HashLink checkout. Then `cd build/heaps && hl main.hl`. The checks below are for Windows only.
+HashLink checkout. Then `cd build/heaps && hl main.hl`.
 
 HashLink/C needs `-D haxeui_webview`. A large app's `main.c` can then be too much for `cl`, which says so (C1128) and takes
 `/bigobj`.
@@ -44,7 +44,13 @@ in `HaxeWebview.overlays`.
     haxe check.hxml
     node test/check.mjs
 
-They need Node, PowerShell 7 and the heaps-drive haxelib. `check.mjs` runs small apps with their windows off-screen and
+They need Node, PowerShell 7 and the heaps-drive haxelib. On macOS it is `find-window-mac.hxml` and `check-mac.hxml`, and
+no PowerShell: the app tells what is on its own windows (`test/look_mac.m`, which the checks build), since no other program
+is told there. heaps-drive is `haxeui-drive` in the HaxeUI 3 checkout (`haxelib dev heaps-drive <that folder>`). The
+windows are put past the right edge of the display, where macOS leaves a strip of them showing. Two steps are known not
+to pass there: `userDataFolder` is WebView2's, and a page asking for the location is refused without anyone being asked.
+
+`check.mjs` runs small apps with their windows off-screen and
 pages from this computer, and takes one to two minutes. `--only <words>` runs some of the steps and `--shots <folder>`
 keeps pictures. Steps the component is known not to pass are listed in `CheckMain.KNOWN`. WebView2 draws in software there;
 `--gpu` lets it use the graphics card, whose driver can hold the first picture back for many seconds.

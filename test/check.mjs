@@ -1,5 +1,5 @@
 // Drives the web view off-screen and checks what is on the window, and what a page can't do.
-//   native/build.bat, haxe check.hxml, then: node test/check.mjs [--only <words of a step>] [--shots <folder>] [--gpu]
+//   native/build.bat, haxe check.hxml (on macOS native/build.sh, haxe check-mac.hxml), then: node test/check.mjs [--only <words of a step>] [--shots <folder>] [--gpu]
 // Every step is an app of its own (test/CheckMain.hx) with its own profile in a temporary folder. The pages come from
 // a server on this computer. WebView2 draws in software unless --gpu is given: a graphics driver was seen to hold every
 // first picture back for 20 seconds. The window is never on a display and never takes the focus. Not checked, because it can't
@@ -60,13 +60,18 @@ const base = `http://localhost:${server.address().port}/`;
 
 // ---- the window, as Windows shows it ----
 
-const looker = spawn("pwsh", ["-NoProfile", "-File", join(root, "test/window.ps1")], { stdio: ["pipe", "pipe", "inherit"] });
-const lines = createInterface({ input: looker.stdout })[Symbol.asyncIterator]();
+// On macOS the app is asked itself (test/look_mac.m): no other program is told its views there.
+const mac = process.platform === "darwin";
+if (mac) execFileSync(join(root, "test/build-look.sh"), { stdio: "inherit" });
+const looker = mac ? null : spawn("pwsh", ["-NoProfile", "-File", join(root, "test/window.ps1")], { stdio: ["pipe", "pipe", "inherit"] });
+const lines = mac ? null : createInterface({ input: looker.stdout })[Symbol.asyncIterator]();
 let turn = Promise.resolve();
-/** The windows of a process and the colours at `points`; one question at a time. */
-function look(pid, points = [], file = "") {
+/** The windows of an app and the colours at `points`; one question at a time. */
+function look(app, points = [], file = "") {
+  const at = points.map(p => p.map(Math.round).join(",")).join(";");
+  if (mac) return app.send("state", { look: { points: at, file } }).then(a => a.look.error ? Promise.reject(new Error(a.look.error)) : a.look);
   const mine = turn.then(async () => {
-    looker.stdin.write(`${pid}|${file}|${points.map(p => p.map(Math.round).join(",")).join(";")}\n`);
+    looker.stdin.write(`${app.child.pid}|${file}|${at}\n`);
     const answer = JSON.parse((await lines.next()).value);
     if (answer.error) throw new Error(answer.error);
     return answer;
@@ -86,6 +91,8 @@ async function until(what, check, ms = 6000) {
   } while (Date.now() < end);
   throw new Error(`never: ${what} (last: ${JSON.stringify(last)?.slice(0, 300)})`);
 }
+/** Whether a colour on the window is `want`. macOS shows colours through the display's profile, and they come back a step or two off. */
+const is = (c, want) => c === want || (mac && /^#[0-9a-f]{6}$/.test(c) && [1, 3, 5].every(i => Math.abs(parseInt(c.slice(i, i + 2), 16) - parseInt(want.slice(i, i + 2), 16)) <= 3));
 const equal = (got, want, what) => { if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error(`${what}: ${JSON.stringify(got)}, not ${JSON.stringify(want)}`); };
 
 class App {
@@ -121,11 +128,11 @@ class App {
     return until("an answer to " + js, async () => { const { answer } = await this.state(args); return answer == null ? null : { answer }; }, 3000).then(a => a.answer);
   }
 
-  async colours(points) { return (await look(this.child.pid, points)).pixels; }
+  async colours(points) { return (await look(this, points)).pixels; }
   async colour(x, y) { return (await this.colours([[x, y]]))[0]; }
-  async green(x, y, what, ms) { await until(`${what} is green`, async () => { const c = await this.colour(x, y); return c === GREEN || Promise.reject(new Error(c)); }, ms); }
-  async notGreen(x, y, what) { await until(`${what} isn't green`, async () => (await this.colour(x, y)) !== GREEN); }
-  async natives() { return (await look(this.child.pid)).windows.filter(w => w.class === "webview_widget"); }
+  async green(x, y, what, ms) { await until(`${what} is green`, async () => { const c = await this.colour(x, y); return is(c, GREEN) || Promise.reject(new Error(c)); }, ms); }
+  async notGreen(x, y, what) { await until(`${what} isn't green`, async () => !is(await this.colour(x, y), GREEN)); }
+  async natives() { return (await look(this)).windows.filter(w => w.class === "webview_widget"); }
   async rect(target) { return this.send("find", { target }); }
 
   /** The native view is exactly where the component is, and the page shows in it. */
@@ -154,7 +161,7 @@ class App {
   }
   async click(target) { await until(target + " is there", () => this.rect(target)); await sleep(150); await this.send("click", { target }); await sleep(200); }
   async escape() { await this.send("key", { name: "Escape" }); await sleep(250); }
-  async picture(tag = "") { if (shots) await look(this.child.pid, [], join(shots, this.name.replace(/\W+/g, "-") + tag + ".png")); }
+  async picture(tag = "") { if (shots) await look(this, [], join(shots, this.name.replace(/\W+/g, "-") + tag + ".png")); }
 
   close() { App.all.delete(this); this.child.kill(); }
 }
@@ -210,7 +217,7 @@ step("notification", {}, async app => {
 /** The page beside a dialog: dimmed by what covers it, not gone. */
 async function dimmed(app) {
   const r = await app.rect("#wv");
-  await until("the page is dimmed", async () => { const c = await app.colour(r.x + 15, r.y + r.h - 30); const [, red, green] = /#(..)(..)/.exec(c).map(v => parseInt(v, 16)); return (c !== GREEN && green > red + 20) || Promise.reject(new Error(c)); });
+  await until("the page is dimmed", async () => { const c = await app.colour(r.x + 15, r.y + r.h - 30); const [, red, green] = /#(..)(..)/.exec(c).map(v => parseInt(v, 16)); return (!is(c, GREEN) && green > red + 20) || Promise.reject(new Error(c)); });
 }
 step("dialog", {}, async app => {
   await app.up(); await app.placed();
@@ -256,7 +263,7 @@ step("overlay", {}, async app => {
   await app.up(); await app.placed();
   await app.state({ overlay: true });
   const r = await app.rect("#panel");
-  await until("the panel is blue", async () => (await app.colour(r.x + 40, r.y + 40)) === "#0000ff");
+  await until("the panel is blue", async () => is(await app.colour(r.x + 40, r.y + 40), "#0000ff"));
   await app.green(r.x + 200, r.y + 40, "the page beside it");
   await app.state({ overlay: false });
   await app.clear([r.x + 40, r.y + 40]);
@@ -289,12 +296,13 @@ step("scale", { CHECK_SCALE: "1.5" }, async app => {
 step("scale under a dialog", { CHECK_URL: base + "halves" }, async app => {
   await app.up();
   await app.state({ fill: true });
-  await app.green(200, 600, "the page's left half", 25000);
+  const k = (await app.rect("#wv")).w / 900; // the window's pixels for one of the app's: 2 on a Retina display
+  await app.green(200 * k, 600 * k, "the page's left half", 25000);
   await app.state({ open: true });
   await app.over("A dialog");
   if (!(await app.state({ scale: 1.5 })).scaled) return;
   await sleep(500);
-  await until("the dimmed page is as big as it was", async () => { const c = await app.colour(520, 600); const [, , green, blue] = /#(..)(..)(..)/.exec(c).map(v => parseInt(v, 16)); return blue > green || Promise.reject(new Error(c)); });
+  await until("the dimmed page is as big as it was", async () => { const c = await app.colour(520 * k, 600 * k); const [, , green, blue] = /#(..)(..)(..)/.exec(c).map(v => parseInt(v, 16)); return blue > green || Promise.reject(new Error(c)); });
 });
 
 step("a hole's edge", { CHECK_SCALE: "1.5" }, async app => {
@@ -349,7 +357,7 @@ const held = (name, url, what) => step("guard: " + name, { CHECK_GUARD: "1", CHE
   await until("the guard hears of it", async () => { const { seen } = await app.state(); return seen.includes(what) || Promise.reject(new Error(seen.join(", "))); });
   await sleep(1000);
   equal(await app.ask("document.title + ' ' + location.pathname"), "start /" + url, "the page");
-  const windows = (await look(app.child.pid)).windows;
+  const windows = (await look(app)).windows;
   equal(windows.filter(w => !w.child).length, 1, "windows");
   equal(windows.filter(w => w.class === "webview_widget").length, 1, "web views");
 });
@@ -390,7 +398,8 @@ step("guard fails", { CHECK_GUARD: "1", CHECK_FAIL: "1", CHECK_URL: base + "gree
 const profile = join(temp, "profile");
 step("profile", { CHECK_PROFILE: profile }, async app => {
   await app.up(); await app.placed();
-  if (!existsSync(profile) || readdirSync(profile).length === 0) throw new Error("nothing in the profile's folder");
+  // The step's own folder has the same name, and the app's drive.json is in it
+  if (!existsSync(profile) || readdirSync(profile).every(f => f === "drive.json")) throw new Error("nothing in the profile's folder");
   equal((await app.state()).profile, join(app.work, "webview"), "the variable afterwards");
 });
 
@@ -506,7 +515,7 @@ for (const s of steps) if (results.has(s)) {
 if (results.size === 0) failed++;
 console.log(`${failed ? failed + " FAILED" : "all ok"} (${results.size} steps, ${known.size} known not to work, ${Math.round((Date.now() - started) / 1000)} s)`);
 for (const app of App.all) app.close();
-looker.kill();
+looker?.kill();
 await sleep(1500); // the browser processes let go of their folders
 try { rmSync(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 }); } catch {}
 process.exit(failed ? 1 : 0);

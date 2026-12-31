@@ -1,0 +1,17 @@
+# check.hxml on macOS: the app test/check.mjs drives. Build the library first (native/build.sh).
+-cp src
+-cp test
+-main CheckMain
+-cp ../HAXEUI3_POC/haxeui-core
+-cp ../HAXEUI3_POC/backends/haxeui-heaps
+-lib xml
+-lib promises
+-lib observable
+-lib heaps
+-lib hlsdl
+-lib heaps-drive
+-D haxeui3
+-D drive
+-D resourcesPath=assets
+-D windowSize=900x700
+-hl build/test/check.hl

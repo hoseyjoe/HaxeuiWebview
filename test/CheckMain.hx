@@ -43,7 +43,12 @@ class CheckMain extends Absolute {
     static inline var SCALES_LIVE = true;
 
     /** Steps of test/check.mjs that this branch's web view fails. */
-    public static final KNOWN:Array<String> = [];
+    public static final KNOWN:Array<String> = Look.here ? [
+        // WebKit asks nobody where the app has no say over the user's location, as hl has none: the page is refused at once
+        "permission left to the user",
+        // userDataFolder is WebView2's: WKWebView keeps what it keeps where macOS puts it
+        "profile"
+    ] : [];
 
     public final outer:HaxeWebview;
     public var inner:HaxeWebview = null;
@@ -162,6 +167,7 @@ private class CheckHost implements drive.IDriveHost {
     @:access(haxe.ui.components.WebView)
     @:access(haxe.ui.backend.WebViewFollower)
     public function state(args:Dynamic):Dynamic {
+        if (args.look != null) return {look: Look.at(args.look.points, args.look.file)}; // macOS: test/look_mac.m
         var v = args.inner == true ? check.inner : check.outer;
         if (args.remove == true) check.takeOut();
         if (args.hide == true) v.hideWebView();
